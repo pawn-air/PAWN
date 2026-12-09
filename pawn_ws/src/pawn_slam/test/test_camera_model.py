@@ -50,8 +50,14 @@ def test_matches_opencv():
     ref, _ = cv2.projectPoints(pts, np.zeros(3), np.zeros(3), CAM.K, CAM.D)
     assert np.allclose(CAM.project(pts), ref.reshape(-1, 2), atol=1e-6)
     px = _image_points(seed=2)
-    ref_n = cv2.undistortPointsIter(px.reshape(-1, 1, 2), CAM.K, CAM.D, np.eye(3), np.eye(3),
-                                    (cv2.TERM_CRITERIA_COUNT, 20, 0)).reshape(-1, 2)
+    criteria = (cv2.TERM_CRITERIA_COUNT, 20, 0)
+    if hasattr(cv2, "undistortPointsIter"):  # OpenCV 4.x
+        ref_n = cv2.undistortPointsIter(px.reshape(-1, 1, 2), CAM.K, CAM.D, np.eye(3), np.eye(3),
+                                        criteria)
+    else:  # OpenCV 5.x merged it into undistortPoints
+        ref_n = cv2.undistortPoints(px.reshape(-1, 1, 2), CAM.K, CAM.D, R=np.eye(3), P=np.eye(3),
+                                    criteria=criteria)
+    ref_n = ref_n.reshape(-1, 2)
     xy = CAM.unproject(px)
     assert np.allclose(xy[:, :2] / xy[:, 2:], ref_n, atol=1e-6)
 
