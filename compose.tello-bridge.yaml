@@ -1,0 +1,5 @@
+services:
+  bridge:
+    network_mode: host
+    environment:
+      PAWN_GCS_URL: "${PAWN_GCS_URL:-http://127.0.0.1:8081}"
