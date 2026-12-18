@@ -10,6 +10,7 @@ ENV PATH=/opt/pawn-vision-venv/bin:$PATH \
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
+        build-essential \
         ca-certificates \
         cmake \
         libgl1 \
@@ -18,11 +19,13 @@ RUN apt-get update \
         python3-venv \
         ros-jazzy-ament-cmake \
         ros-jazzy-cv-bridge \
+        ros-jazzy-rosidl-default-generators \
+        ros-jazzy-rosidl-default-runtime \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv --system-site-packages /opt/pawn-vision-venv
 
 COPY vision/constraints.txt /tmp/vision-constraints.txt
-COPY --from=pawn_vision_source /pawn_ws/src/pawn_vision/requirements.txt /tmp/vision-requirements.txt
+COPY --from=pawn_vision_source /requirements.txt /tmp/vision-requirements.txt
 
 RUN python -m pip install --no-cache-dir --constraint /tmp/vision-constraints.txt \
         --index-url "https://download.pytorch.org/whl/$PAWN_TORCH_VARIANT" \
@@ -31,12 +34,14 @@ RUN python -m pip install --no-cache-dir --constraint /tmp/vision-constraints.tx
         --requirement /tmp/vision-requirements.txt
 
 WORKDIR /opt/pawn_ws
-COPY --from=pawn_vision_source /pawn_ws/src/pawn_vision/ ./src/pawn_vision/
+COPY --from=pawn_interfaces_source / ./src/pawn_interfaces/
+COPY --from=pawn_vision_source / ./src/pawn_vision/
 COPY --from=pawn_bringup_source / ./src/pawn_bringup/
 
 RUN source /opt/ros/jazzy/setup.bash \
-    && python /usr/bin/colcon build --merge-install --packages-select pawn_vision pawn_bringup \
+    && python /usr/bin/colcon build --merge-install --executor sequential --packages-select pawn_interfaces pawn_vision pawn_bringup \
     && source install/local_setup.bash \
+    && ros2 pkg prefix pawn_interfaces \
     && ros2 pkg prefix pawn_vision \
     && ros2 pkg prefix pawn_bringup
 

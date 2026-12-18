@@ -1,7 +1,7 @@
 # PAWN — GCS Köprüsü & Otonom Kontrol Durum Takibi
 
-**Branch:** `pawn-autopilot`  
-**Son Güncelleme:** 16 Aralık 2026
+**Branch:** `feat/integration`  
+**Son Güncelleme:** 18 Aralık 2026
 
 ---
 
@@ -34,6 +34,20 @@
   * Servisler: `autopilot/start_explore`, `autopilot/rth`, `autopilot/manual_override` (`std_srvs/Trigger`).
   * `autopilot/planned_path` canlı drone konumundan başlayacak şekilde polyline yayınlar (`RViz2`/GCS uyumlu).
 
+### `feat/integration` Üzerinde Tamamlanan Entegrasyonlar
+* **`pawn_gcs` Web UI Sekmeleri (`Vision` / `Autonomy` / `Map`):**
+  * `Vision` sekmesi: `/drone_<id>/vision/hud_annotated` canlı görüntü akışı ve algılama/risk özeti.
+  * `Autonomy` sekmesi: `Start Explore`, `RTH`, `Manual Override` kontrolleri ve `/drone_<id>/autopilot/state` canlı FSM durumu.
+  * `Map` sekmesi: 2B harita, drone pozu, `planned_path` ve tehlike görünümü.
+* **ROS → GCS HUD & Durum Geri Bildirimi:**
+  * `pawn_gcs_bridge` üzerinden `vision/hud_annotated`, `vision/risk_report`, `autopilot/state` ve `autopilot/planned_path` geri bildirimlerinin REST + `/ws` aracılığıyla `pawn_gcs`'e aktarılması.
+* **Vision Active Perception → Autopilot `INSPECTING` Bağlantısı:**
+  * `pawn_vision` tarafından yayınlanan `/drone_<id>/vision/active_inspection_goal` ve `/drone_<id>/vision/risk_report` sinyallerinin `pawn_autopilot` `INSPECTING` durum geçişine bağlanması.
+* **Ayrık Uçuş Komutları (`takeoff` / `land` / `hover`):**
+  * `pawn_autopilot` üzerinden `/drone_<id>/autopilot/command` (`std_msgs/String`) ayrık `takeoff`, `land`, `hover` komut yayını ve `pawn_gcs_bridge` üzerinden `pawn_gcs`'e iletimi.
+* **Docker Tek Komutla Entegrasyon:**
+  * `./docker/up.sh`, `./docker/up.sh --autopilot` ve `./docker/up.sh --tello --bridge` ile birleşik Docker Compose çalıştırma desteği.
+
 ### Doğrulama Sonuçları (16 Aralık 2026)
 * **Mac Native Unit Testler:** `pawn_gcs_bridge` **7/7**, `pawn_autopilot` **10/10** geçti.
 * **Docker ROS 2 Jazzy (`rosdep` + `colcon build` + `colcon test`):** Her iki paket `ros:jazzy-ros-base-noble` içinde sıfır hatayla derlendi; `colcon test` **17/17** geçti.
@@ -42,25 +56,25 @@
   * `start_explore` → `EXPLORING` + `planned_path` (>=2 poz) + sıfır dışı `cmd_vel` doğrulandı.
   * `rth` → `RTH`, `manual_override` → `MANUAL_OVERRIDE` ve `cmd_vel` sıfırlama doğrulandı.
 
+### Doğrulama Sonuçları (18 Aralık 2026 — `feat/integration`)
+* **Mac Native Unit Testler (38/38 geçti):** `pawn_vision` **11/11**, `pawn_autopilot` **14/14**, `pawn_gcs_bridge` **8/8**, `pawn_gcs` (`test_ros_feedback.py`) **5/5**.
+* **Sözdizimi & Compose Doğrulaması:** 10 Python dosyası (`py_compile`), 4 JS modülü (`node --check`), `docker/up.sh` (`bash -n` + `--help`) ve 5 Docker Compose kombinasyonu (`docker-compose ... config --quiet`) sıfır hatayla geçti.
+* **Not:** Canlı `docker compose build/up` ve ROS 2 runtime E2E testi, Docker daemon erişimi olan Linux/macOS ortamında çalıştırılacak.
+
 ---
 
-## 2. Kalan İşler (Nijat & Lütfü Heysem)
+## 2. Kalan İşler (Ertelenenler / Sonraki Faz)
 
-1. **`pawn_gcs` Web UI Sekmeleri & Köprü Genişletmesi:**
-   * `Autonomy` sekmesi: `Start Explore`, `RTH`, `Manual Override` butonları ve `/drone_<id>/autopilot/state` canlı göstergesi.
-   * `Vision` sekmesi: `/drone_<id>/vision/hud_annotated` akışının arayüzde gösterilmesi.
-   * `Map` sekmesi: poz / planned_path / hazard özeti görünümü.
-2. **`pawn_vision` Entegrasyonu:**
-   * `pawn-vision` branch'inin `main`'e merge edilmesi.
-   * `TemporalTrustTracker` `active_perception` sinyalinin `pawn_autopilot`'a bağlanması.
-3. **`pawn_interfaces` Geldiğinde (Şebnem):**
-   * `Detection2D` ve `/hazards/confirmed_3d` (`Hazard3D`) canlı entegrasyon testi (`pawn_autopilot` içinde `try/except` bloğu hazır).
-4. **Tam Stack Docker Entegrasyonu (Doğa + Burkay + Vision):**
-   * `docker-compose` (`./docker/up.sh --bridge --autopilot`) üzerinde `gcs` + `bridge` + `ros-core` (`pawn_orbslam3` + `octomap_mapper_node`) + `vision` + `autopilot` birlikte uçtan uca test.
-5. **Gerçek DJI Tello Saha/Kapalı Alan Testi:**
-   * Tek Tello ile kalkış → otonom keşif & haritalama → insan/çatlak/işaret tespiti → otonom RTH → iniş.
-6. **Mimari Doküman Güncellemesi:**
-   * `ARCHITECTURE_AND_RULES.md`'nin PySide6/PyVista yerine fiili Web `pawn_gcs` + `pawn_gcs_bridge` mimarisine göre güncellenmesi.
+1. **2B → 3B Raycaster Düğümü (Burkay):**
+   * `Detection2D` piksellerini 3B SLAM haritası üzerine projekte edip tekilleştirilmiş `/hazards/confirmed_3d` (`Hazard3D`) üretecek raycaster düğümü.
+2. **TF2 / `world` Çerçeve Hizalaması:**
+   * Tüm alt sistemler arasında `world` → `drone_<id>/odom` → `drone_<id>/base_link` → `drone_<id>/camera_optical_frame` TF2 dönüşümlerinin hizalanması.
+3. **IMU / ToF VI-SLAM Metrik Ölçekleme:**
+   * Monoküler ORB-SLAM3 çıkışı için IMU/ToF tabanlı VI-SLAM metrik ölçek kalibrasyonu.
+4. **Çoklu Drone Harita Birleştirme (Multi-Drone Map Merging):**
+   * Birden fazla drone'dan gelen haritaların ortak `world` çerçevesinde birleştirilmesi.
+5. **Gerçek DJI Tello Kapalı Alan Uçuş Testi:**
+   * Gerçek Tello ile kalkış → otonom keşif & haritalama → tehlike tespiti → otonom RTH → iniş uçuş doğrulaması.
 
 ---
 
@@ -68,16 +82,20 @@
 
 ### Mac (ROS 2 olmadan hızlı birim testleri)
 ```bash
+(cd pawn_ws/src/pawn_vision && python3 -m unittest discover -s test -v)
+(cd pawn_ws/src/pawn_gcs && python3 -m unittest discover -s tests -p "test_ros_feedback.py" -v)
 (cd pawn_ws/src/pawn_gcs_bridge && python3 -m unittest discover -s test -v)
 (cd pawn_ws/src/pawn_autopilot && python3 -m unittest discover -s test -v)
 ```
 
-### Docker Compose (tam stack hazır olduğunda — `docker-compose` branch'indeki `docker/up.sh` ile)
+### Docker Compose (tek komutla çalıştırma)
 ```bash
-PAWN_BRIDGE_SOURCE=./pawn_ws/src/pawn_gcs_bridge \
-PAWN_BRIDGE_PACKAGE=pawn_gcs_bridge \
-PAWN_BRIDGE_LAUNCH=gcs_bridge.launch.py \
-PAWN_AUTOPILOT_SOURCE=./pawn_ws/src/pawn_autopilot \
-PAWN_AUTOPILOT_LAUNCH=autopilot.launch.py \
-./docker/up.sh --bridge --autopilot /path/to/camera.yaml
+# Varsayılan stack
+./docker/up.sh
+
+# Autopilot dahil tam stack
+./docker/up.sh --autopilot
+
+# Gerçek Tello + Bridge modu
+./docker/up.sh --tello --bridge
 ```

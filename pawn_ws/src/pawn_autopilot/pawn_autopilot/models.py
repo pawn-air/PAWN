@@ -70,10 +70,22 @@ class ControlCommand:
 class AutopilotMode(str, Enum):
     IDLE = "IDLE"
     EXPLORING = "EXPLORING"
+    INSPECTING = "INSPECTING"
     RTH = "RTH"
     LANDED_HOME = "LANDED_HOME"
     MANUAL_OVERRIDE = "MANUAL_OVERRIDE"
     LOST_LOCALIZATION = "LOST_LOCALIZATION"
+
+
+@dataclass(frozen=True)
+class ActiveInspectionGoal:
+    """Short-duration active inspection maneuver requested by vision."""
+
+    action: str
+    track_id: int = 0
+    reason: str = ""
+    priority: str = "MEDIUM"
+    duration_sec: float = 2.0
 
 
 def wrap_angle(angle: float) -> float:

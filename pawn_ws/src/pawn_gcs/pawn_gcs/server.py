@@ -13,12 +13,13 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .app import VERSION, GcsApp
 from .config import AppConfig
+from .core.ros_feedback import validate_autonomy_action
 from .core.tello import STATE_FIELDS
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -110,6 +111,50 @@ def create_app(cfg: AppConfig) -> FastAPI:
             r.start_log() if on else r.stop_log()
         return r.status()
 
+    # ------------------------------------------------------------- ros feedback
+    @api.post("/api/drones/{drone}/vision/hud")
+    async def post_vision_hud(drone: str, request: Request):
+        node(drone)
+        raw = await request.body()
+        try:
+            seq = gcs.ros_feedback.set_hud(drone, raw)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        gcs.bus.publish("vision_hud", {"drone": drone, "seq": seq, "t": time.time()})
+        return {"ok": True, "seq": seq, "bytes": len(raw)}
+
+    @api.get("/api/drones/{drone}/vision/hud.jpg")
+    def get_vision_hud(drone: str):
+        node(drone)
+        hud = gcs.ros_feedback.get_hud(drone)
+        if hud is None:
+            raise HTTPException(404, "no vision hud")
+        _seq, _ts, jpeg = hud
+        return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @api.post("/api/drones/{drone}/ros/state")
+    def post_ros_state(drone: str, body: dict = Body(...)):
+        node(drone)
+        merged = gcs.ros_feedback.update_state(drone, body)
+        gcs.bus.publish("ros_state", {"drone": drone, **merged})
+        return merged
+
+    @api.get("/api/drones/{drone}/ros/state")
+    def get_ros_state(drone: str):
+        node(drone)
+        return gcs.ros_feedback.get_state(drone)
+
+    @api.post("/api/drones/{drone}/autonomy/{action}")
+    def post_autonomy_action(drone: str, action: str):
+        node(drone)
+        try:
+            action = validate_autonomy_action(action)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        gcs.bus.publish("autonomy_request", {"drone": drone, "action": action, "t": time.time()})
+        gcs.bus.event(f"Autonomy request: {action}", "info", drone=drone)
+        return {"ok": True, "drone": drone, "action": action}
+
     # ------------------------------------------------------------- recordings
     @api.get("/api/recordings")
     def recordings():
@@ -165,7 +210,8 @@ def create_app(cfg: AppConfig) -> FastAPI:
 
         unsub = gcs.bus.subscribe("*", on_any)
         await ws.send_text(json.dumps({"topic": "hello", "data": {**gcs.status(), "settings": gcs.settings.all(),
-                                                                    "events": list(gcs.events)[-500:]}}, default=str))
+                                                                    "events": list(gcs.events)[-500:],
+                                                                    "ros_state": gcs.ros_feedback.all_states()}}, default=str))
 
         async def sender():
             while True:

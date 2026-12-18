@@ -21,19 +21,19 @@ Bu doküman `feat/integration` branch'i üzerinde birleştirilmiş tüm alt sist
 
 ## 2. Hızlı Başlatma (Simülatör veya Gerçek Tello ile)
 
-İki ayrı terminal açın:
+`<PAWN_ROOT>`, yerel olarak klonlanan PAWN depo kök dizinini ifade eder. İki ayrı terminal açın:
 
 ### Terminal 1 — Yer Kontrol İstasyonu (`pawn_gcs`)
 Simülatör modunda başlatmak için:
 ```bash
-cd /home/sebnem/Projects/PAWN/pawn_ws/src/pawn_gcs
+cd <PAWN_ROOT>/pawn_ws/src/pawn_gcs
 ./start.sh --sim 1
 ```
 *(Gerçek DJI Tello Wi-Fi ağına bağlıyken `--sim 1` olmadan `./start.sh` çalıştırın. Tarayıcıda `http://127.0.0.1:8080` açılır.)*
 
 ### Terminal 2 — Birleşik ROS 2 Yığını (`Bridge + ORB-SLAM3 + OctoMap + Vision`)
 ```bash
-cd /home/sebnem/Projects/PAWN
+cd <PAWN_ROOT>
 ./pawn_ws/run_local.sh
 ```
 
@@ -46,12 +46,31 @@ cd /home/sebnem/Projects/PAWN
 
 ---
 
-## 3. Canlı Veri Akışını Kontrol Etme
+## 3. Docker Compose ile Tek Komutla Çalıştırma
+
+Tüm yığını Docker Compose üzerinden tek komutla başlatmak için `<PAWN_ROOT>` dizininde `./docker/up.sh` betiğini kullanabilirsiniz:
+
+```bash
+cd <PAWN_ROOT>
+
+# Varsayılan stack (Simülatör + GCS + Bridge + ROS 2 yığını)
+./docker/up.sh
+
+# Autopilot dahil tam otonom stack
+./docker/up.sh --autopilot
+
+# Gerçek DJI Tello + Bridge modu
+./docker/up.sh --tello --bridge
+```
+
+---
+
+## 4. Canlı Veri Akışını Kontrol Etme
 
 Üçüncü bir terminalde aktif düğümleri ve topic'leri izlemek için:
 ```bash
 source /opt/ros/jazzy/setup.bash
-source /home/sebnem/Projects/PAWN/pawn_ws/install/setup.bash
+source <PAWN_ROOT>/pawn_ws/install/setup.bash
 
 ros2 node list
 ros2 topic list -t
@@ -62,12 +81,12 @@ ros2 topic echo /drone_1/slam/pose --once
 
 ---
 
-## 4. Yeniden Derleme Gerektiğinde
+## 5. Yeniden Derleme Gerektiğinde
 
 ```bash
-cd /home/sebnem/Projects/PAWN/pawn_ws
+cd <PAWN_ROOT>/pawn_ws
 source /opt/ros/jazzy/setup.bash
-export PATH="/home/sebnem/Projects/PAWN/.venv/bin:$PATH"
+export PATH="<PAWN_ROOT>/.venv/bin:$PATH"
 
 ORB_SLAM3_DIR=$HOME/ORB_SLAM3 colcon build \
   --cmake-args -DORB_SLAM3_DIR=$HOME/ORB_SLAM3

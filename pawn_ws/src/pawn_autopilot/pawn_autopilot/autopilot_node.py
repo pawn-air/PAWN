@@ -8,11 +8,13 @@ Subscribed topics:
   - /global_map/pointcloud (sensor_msgs/PointCloud2)
   - gcs/battery (std_msgs/Float32)
   - /hazards/confirmed_3d (pawn_interfaces/Hazard3D, optional until pawn_interfaces is built)
+  - vision/active_inspection_goal (std_msgs/String)
 
 Published topics:
   - autopilot/planned_path (nav_msgs/Path)
   - autopilot/cmd_vel (geometry_msgs/Twist)
   - autopilot/state (std_msgs/String)
+  - autopilot/command (std_msgs/String)
 
 Services:
   - autopilot/start_explore (std_srvs/Trigger)
@@ -24,7 +26,11 @@ from __future__ import annotations
 
 import struct
 
-from pawn_autopilot.controller import AutopilotConfig, AutopilotController
+from pawn_autopilot.controller import (
+    AutopilotConfig,
+    AutopilotController,
+    parse_active_inspection_goals_json,
+)
 from pawn_autopilot.models import Frontier, HazardZone, Pose3D, Vec3, yaw_from_quaternion
 
 try:
@@ -95,6 +101,8 @@ class PawnAutopilotNode(Node if ROS2_AVAILABLE else object):
         self.declare_parameter("max_speed_xy", 0.5)
         self.declare_parameter("max_speed_z", 0.35)
         self.declare_parameter("low_battery_rth_pct", 20.0)
+        self.declare_parameter("auto_takeoff_on_explore", False)
+        self.declare_parameter("auto_land_on_rth", False)
 
         self.drone_id = int(self.get_parameter("drone_id").value)
         pose_topic = str(self.get_parameter("pose_topic").value)
@@ -104,6 +112,8 @@ class PawnAutopilotNode(Node if ROS2_AVAILABLE else object):
             max_speed_xy=float(self.get_parameter("max_speed_xy").value),
             max_speed_z=float(self.get_parameter("max_speed_z").value),
             low_battery_rth_pct=float(self.get_parameter("low_battery_rth_pct").value),
+            auto_takeoff_on_explore=bool(self.get_parameter("auto_takeoff_on_explore").value),
+            auto_land_on_rth=bool(self.get_parameter("auto_land_on_rth").value),
         )
         self.controller = AutopilotController(config=cfg)
         self._hazards_by_id: dict[int, HazardZone] = {}
@@ -116,6 +126,9 @@ class PawnAutopilotNode(Node if ROS2_AVAILABLE else object):
         self.create_subscription(Bool, "map/collision_warning", self._on_collision_warning, 10)
         self.create_subscription(PointCloud2, "/global_map/pointcloud", self._on_pointcloud, 5)
         self.create_subscription(Float32, "gcs/battery", self._on_battery, 10)
+        self.create_subscription(
+            String, "vision/active_inspection_goal", self._on_active_inspection_goal, 10
+        )
 
         if INTERFACES_AVAILABLE:
             self.create_subscription(Hazard3D, "/hazards/confirmed_3d", self._on_hazard, 10)
@@ -128,6 +141,7 @@ class PawnAutopilotNode(Node if ROS2_AVAILABLE else object):
         self.pub_cmd_vel = self.create_publisher(Twist, "autopilot/cmd_vel", 10)
         self.pub_path = self.create_publisher(Path, "autopilot/planned_path", 10)
         self.pub_state = self.create_publisher(String, "autopilot/state", 10)
+        self.pub_command = self.create_publisher(String, "autopilot/command", 10)
 
         # Services
         self.create_service(Trigger, "autopilot/start_explore", self._srv_start_explore)
@@ -181,6 +195,10 @@ class PawnAutopilotNode(Node if ROS2_AVAILABLE else object):
     def _on_battery(self, msg: Float32) -> None:
         self.controller.update_battery(float(msg.data))
 
+    def _on_active_inspection_goal(self, msg: String) -> None:
+        goals = parse_active_inspection_goals_json(msg.data)
+        self.controller.update_active_inspection_goals(goals, self._now_sec())
+
     def _on_hazard(self, msg) -> None:
         h_type = str(msg.hazard_type).upper()
         radius = HAZARD_BUFFER_RADII.get(h_type, 0.75)
@@ -194,26 +212,36 @@ class PawnAutopilotNode(Node if ROS2_AVAILABLE else object):
         self._hazards_by_id[zone.hazard_id] = zone
         self.controller.update_hazards(list(self._hazards_by_id.values()))
 
+    def _flush_pending_commands(self) -> None:
+        for command in self.controller.pop_pending_commands():
+            msg = String()
+            msg.data = command
+            self.pub_command.publish(msg)
+
     def _srv_start_explore(self, _req: Trigger.Request, resp: Trigger.Response) -> Trigger.Response:
-        ok = self.controller.start_exploration()
+        ok = self.controller.start_exploration(self._now_sec())
+        self._flush_pending_commands()
         resp.success = ok
         resp.message = "Exploration started" if ok else "Cannot start exploration: no valid pose yet"
         return resp
 
     def _srv_rth(self, _req: Trigger.Request, resp: Trigger.Response) -> Trigger.Response:
         ok = self.controller.trigger_rth()
+        self._flush_pending_commands()
         resp.success = ok
         resp.message = "RTH engaged" if ok else "Cannot start RTH: no valid home/current pose"
         return resp
 
     def _srv_manual_override(self, _req: Trigger.Request, resp: Trigger.Response) -> Trigger.Response:
         self.controller.manual_override()
+        self._flush_pending_commands()
         resp.success = True
         resp.message = "Manual override active; autonomy suspended"
         return resp
 
     def _on_timer(self) -> None:
         cmd = self.controller.step(self._now_sec())
+        self._flush_pending_commands()
 
         twist = Twist()
         twist.linear.x = float(cmd.vx)

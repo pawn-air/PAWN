@@ -29,6 +29,7 @@ RUN apt-get update \
         pkg-config \
         python3-colcon-common-extensions \
         python3-opencv \
+        python3-yaml \
         ros-jazzy-ament-cmake \
         ros-jazzy-cv-bridge \
         ros-jazzy-octomap-msgs \
@@ -52,7 +53,7 @@ RUN git init --quiet /tmp/pangolin \
     && cmake --install /tmp/pangolin/build \
     && rm -rf /tmp/pangolin
 
-COPY --from=pawn_slam_source /orbslam3_patch/ /tmp/orbslam3_patch/
+COPY --from=orbslam3_patch_source / /tmp/orbslam3_patch/
 
 # Keep CPU builds portable across machines by dropping upstream -march=native.
 RUN orb_revision=$(cat /tmp/orbslam3_patch/local_orbslam3_revision.txt) \
@@ -83,13 +84,14 @@ RUN printf '%s\n' \
 
 WORKDIR /opt/pawn_ws
 
-COPY --from=pawn_slam_source /pawn_ws/src/pawn_orbslam3/ ./src/pawn_orbslam3/
-COPY --from=pawn_slam_source /pawn_ws/src/pawn_slam/ ./src/pawn_slam/
+COPY --from=pawn_interfaces_source / ./src/pawn_interfaces/
+COPY --from=pawn_orbslam3_source / ./src/pawn_orbslam3/
+COPY --from=pawn_slam_source / ./src/pawn_slam/
 COPY --from=pawn_bringup_source / ./src/pawn_bringup/
 
 RUN source /opt/ros/jazzy/setup.bash \
     && MAKEFLAGS="-j${PAWN_BUILD_JOBS}" colcon build --merge-install --executor sequential \
-        --packages-select pawn_orbslam3 pawn_slam pawn_bringup --cmake-args -DCMAKE_BUILD_TYPE=Release
+        --packages-select pawn_interfaces pawn_orbslam3 pawn_slam pawn_bringup --cmake-args -DCMAKE_BUILD_TYPE=Release
 
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/pawn-ros-entrypoint
 ENTRYPOINT ["/usr/local/bin/pawn-ros-entrypoint"]

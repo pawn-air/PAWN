@@ -14,6 +14,7 @@ RUN apt-get update \
 
 WORKDIR /opt/pawn_ws
 
+COPY --from=pawn_interfaces_source / ./src/pawn_interfaces/
 COPY --from=pawn_package_source / ./src/components/
 COPY --from=pawn_bringup_source / ./src/pawn_bringup/
 

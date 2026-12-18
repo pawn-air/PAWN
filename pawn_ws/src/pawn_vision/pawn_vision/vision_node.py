@@ -23,11 +23,28 @@ if str(pkg_dir) not in sys.path:
 from sar_video_pipeline import SARVideoPipeline
 
 try:
+    from pawn_vision.ros_helpers import (
+        DETECTION_CATEGORIES,
+        encode_crop_thumbnail_jpeg,
+        map_detection_to_contract,
+        serialize_active_inspection_goals,
+        serialize_risk_report,
+    )
+except ImportError:
+    from ros_helpers import (
+        DETECTION_CATEGORIES,
+        encode_crop_thumbnail_jpeg,
+        map_detection_to_contract,
+        serialize_active_inspection_goals,
+        serialize_risk_report,
+    )
+
+try:
     import rclpy
     from rclpy.node import Node
     from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
     from sensor_msgs.msg import Image, CompressedImage
-    from std_msgs.msg import Header
+    from std_msgs.msg import Header, String
     from cv_bridge import CvBridge
     ROS2_AVAILABLE = True
 except ImportError:
@@ -95,6 +112,18 @@ class PawnVisionNode(Node if ROS2_AVAILABLE else object):
             self.get_logger().warn("[PAWN VISION] 'pawn_interfaces' not found; 'vision/detections_2d' publisher disabled until interfaces are built.")
             self.pub_detections = None
 
+        # 4. Publishers: Active Perception Goals & Per-Frame Risk Report
+        self.pub_active_goal = self.create_publisher(
+            String,
+            "vision/active_inspection_goal",
+            10,
+        )
+        self.pub_risk_report = self.create_publisher(
+            String,
+            "vision/risk_report",
+            10,
+        )
+
         self.get_logger().info(f"[PAWN VISION] Node fully online. Subscribed to 'camera/image_raw'.")
 
     def image_callback(self, msg: Image) -> None:
@@ -118,43 +147,44 @@ class PawnVisionNode(Node if ROS2_AVAILABLE else object):
         except Exception as e:
             self.get_logger().error(f"Failed to publish HUD image: {e}")
 
+        # Publish Risk Report on every processed frame
+        risk_msg = String()
+        risk_msg.data = serialize_risk_report(report)
+        self.pub_risk_report.publish(risk_msg)
+
+        # Publish Active Inspection Goals when present
+        goals_json = serialize_active_inspection_goals(report)
+        if goals_json is not None:
+            goal_msg = String()
+            goal_msg.data = goals_json
+            self.pub_active_goal.publish(goal_msg)
+
         # Publish Detection2D messages if targets found and interfaces available
         if self.pub_detections is not None and INTERFACES_AVAILABLE:
-            all_dets = (
-                self.pipeline.cache["human_animal"]
-                + self.pipeline.cache["structural"]
-            )
-            for det in all_dets:
-                cat = det.get("category", "")
-                cname = det.get("class_name", "")
-                
-                # Map strictly to contract: "HUMAN", "CRACK", or "FALL_RISK"
-                if cat == "human" or "human" in cname:
-                    hazard_type = "FALL_RISK" if det.get("status") == "YERDE_YATIYOR_KRITIK" else "HUMAN"
-                else:
-                    hazard_type = "CRACK"
+            for category_key in DETECTION_CATEGORIES:
+                for det in self.pipeline.cache.get(category_key, []):
+                    mapped = map_detection_to_contract(category_key, det, w_img, h_img)
 
-                bbox = det.get("bbox_xyxy", [0, 0, 0, 0])
-                bx1, by1, bx2, by2 = bbox
-                bw = max(1.0, bx2 - bx1)
-                bh = max(1.0, by2 - by1)
-                cx = (bx1 + bx2) / 2.0
-                cy = (by1 + by2) / 2.0
+                    det_msg = Detection2D()
+                    det_msg.header = msg.header  # STRICT CONTRACT: Match source frame stamp
+                    det_msg.drone_id = self.drone_id
+                    det_msg.hazard_type = mapped["hazard_type"]
+                    det_msg.confidence = mapped["confidence"]
+                    det_msg.severity_score = mapped["severity_score"]
+                    det_msg.bbox_xywh = mapped["bbox_xywh"]
+                    det_msg.raycast_uv = mapped["raycast_uv"]
 
-                pin = det.get("slam_pin_2d", {})
-                norm_u = pin.get("norm_u", cx / max(1.0, w_img))
-                norm_v = pin.get("norm_v", cy / max(1.0, h_img))
+                    thumb_bytes = encode_crop_thumbnail_jpeg(
+                        cv_image, det.get("bbox_xyxy", [0.0, 0.0, 0.0, 0.0])
+                    )
+                    if thumb_bytes:
+                        thumb_msg = CompressedImage()
+                        thumb_msg.header = msg.header
+                        thumb_msg.format = "jpeg"
+                        thumb_msg.data = thumb_bytes
+                        det_msg.crop_thumbnail = thumb_msg
 
-                det_msg = Detection2D()
-                det_msg.header = msg.header  # STRICT CONTRACT: Match source frame stamp
-                det_msg.drone_id = self.drone_id
-                det_msg.hazard_type = hazard_type
-                det_msg.confidence = float(det.get("confidence", 0.8))
-                det_msg.severity_score = float(det.get("severity_score_100", 50.0) / 10.0)
-                det_msg.bbox_xywh = [float(cx / w_img), float(cy / h_img), float(bw / w_img), float(bh / h_img)]
-                det_msg.raycast_uv = [float(norm_u), float(norm_v)]
-
-                self.pub_detections.publish(det_msg)
+                    self.pub_detections.publish(det_msg)
 
 
 def main(args: Any = None) -> None:

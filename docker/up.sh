@@ -1,8 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+resolve_path() {
+    if command -v realpath >/dev/null 2>&1 && realpath -- "$1" 2>/dev/null; then
+        return 0
+    fi
+    (
+        cd -- "$(dirname -- "$1")"
+        printf '%s/%s\n' "$(pwd -P)" "$(basename -- "$1")"
+    )
+}
+
 compose_files=(-f compose.yaml)
-camera_mode=euroc
+camera_mode=bridge
+explicit_camera_mode=false
 tello=false
 build_only=false
 offline=false
@@ -11,15 +24,16 @@ while (( $# )); do
     case "$1" in
         -h|--help)
             cat <<'HELP'
-Usage: docker/up.sh [--gpu] [--autopilot] [EUROC_DIRECTORY]
-       docker/up.sh --bridge [--gpu] [--autopilot] [CAMERA_YAML]
+Usage: docker/up.sh [--sim|--bridge] [--gpu] [--autopilot] [CAMERA_YAML]
+       docker/up.sh --euroc [--gpu] [--autopilot] [EUROC_DIRECTORY]
        docker/up.sh --tello [--bridge [--gpu] [--autopilot] [CAMERA_YAML]]
 
-Start GCS, SLAM/OctoMap, and Vision with an EuRoC sequence.
---bridge uses the GCS bridge as the camera source. Set PAWN_BRIDGE_SOURCE,
-PAWN_BRIDGE_PACKAGE, and PAWN_BRIDGE_LAUNCH, and provide a calibration YAML.
---autopilot also starts pawn_autopilot. Set PAWN_AUTOPILOT_SOURCE and
-PAWN_AUTOPILOT_LAUNCH.
+Start GCS simulator, Bridge, SLAM/OctoMap, and Vision (default).
+--sim, --bridge uses the GCS bridge as the camera source (default) with
+pawn_ws/src/pawn_bringup/config/tello_960x720.yaml unless CAMERA_YAML is given.
+--euroc uses an EuRoC sequence directory (auto-detected if EUROC_DIRECTORY has
+mav0/cam0/data.csv).
+--autopilot also starts pawn_autopilot.
 --gpu runs Vision on NVIDIA. Requires the NVIDIA Container Toolkit.
 --tello starts live GCS at localhost:8081. Add --bridge for live ROS processing.
 --build-only builds the selected images without starting containers.
@@ -27,7 +41,8 @@ PAWN_AUTOPILOT_LAUNCH.
 HELP
             exit 0
             ;;
-        --bridge) camera_mode=bridge ;;
+        --sim|--bridge) camera_mode=bridge; explicit_camera_mode=true ;;
+        --euroc) camera_mode=euroc; explicit_camera_mode=true ;;
         --autopilot) compose_files+=(-f compose.autopilot.yaml) ;;
         --gpu) compose_files+=(-f compose.nvidia.yaml) ;;
         --tello) tello=true ;;
@@ -50,35 +65,39 @@ if "$build_only" && "$offline"; then
     exit 2
 fi
 
+if ! "$tello" && ! "$explicit_camera_mode" && (( $# == 1 )) && [[ -d "$1" && -r "$1/mav0/cam0/data.csv" ]]; then
+    camera_mode=euroc
+fi
+
 services=()
 if "$tello"; then
-    if [[ "$camera_mode" == bridge ]]; then
+    if "$explicit_camera_mode" && [[ "$camera_mode" == bridge ]]; then
         export PAWN_ROS_DOMAIN_ID="${PAWN_ROS_DOMAIN_ID:-42}"
     else
-        if (( $# || ${#compose_files[@]} > 2 )); then
+        if (( $# || ${#compose_files[@]} > 2 )) || "$explicit_camera_mode"; then
             printf '%s\n' 'Use --tello --bridge for live ROS services and camera calibration.' >&2
             exit 2
         fi
+        camera_mode=tello_gcs
         services=(gcs)
     fi
     compose_files+=(-f compose.tello.yaml)
 fi
 
 if [[ "$camera_mode" == bridge ]]; then
-    camera_settings=${1:-${PAWN_CAMERA_SETTINGS:-}}
-    if [[ -n "$camera_settings" ]]; then
-        if [[ ! -f "$camera_settings" || ! -r "$camera_settings" ]]; then
-            printf 'Cannot read camera calibration YAML: %s\n' "$camera_settings" >&2
-            exit 2
-        fi
-        PAWN_CAMERA_SETTINGS=$(realpath -- "$camera_settings")
-        export PAWN_CAMERA_SETTINGS
+    default_camera_settings="$repo_root/pawn_ws/src/pawn_bringup/config/tello_960x720.yaml"
+    camera_settings=${1:-${PAWN_CAMERA_SETTINGS:-$default_camera_settings}}
+    if [[ ! -f "$camera_settings" || ! -r "$camera_settings" ]]; then
+        printf 'Cannot read camera calibration YAML: %s\n' "$camera_settings" >&2
+        exit 2
     fi
+    PAWN_CAMERA_SETTINGS=$(resolve_path "$camera_settings")
+    export PAWN_CAMERA_SETTINGS
     compose_files+=(-f compose.bridge.yaml)
     if "$tello"; then
         compose_files+=(-f compose.tello-bridge.yaml)
     fi
-elif ! "$tello"; then
+elif [[ "$camera_mode" == euroc ]]; then
     euroc_dir=${1:-${PAWN_EUROC_DIR:-}}
     if [[ -n "$euroc_dir" ]]; then
         if [[ ! -r "$euroc_dir/mav0/cam0/data.csv" || ! -d "$euroc_dir/mav0/cam0/data" ]]; then
@@ -91,7 +110,7 @@ elif ! "$tello"; then
     compose_files+=(-f compose.euroc.yaml)
 fi
 
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+cd -- "$repo_root"
 if "$build_only"; then
     exec docker compose "${compose_files[@]}" build "${services[@]}"
 fi

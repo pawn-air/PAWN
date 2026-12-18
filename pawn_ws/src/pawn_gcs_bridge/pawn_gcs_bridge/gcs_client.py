@@ -53,9 +53,29 @@ class PawnGcsHttpClient:
         raw = self._request("POST", f"/api/drones/{drone_id}/emergency", {})
         return json.loads(raw.decode("utf-8"))
 
+    def _request_bytes(
+        self, method: str, path: str, data: bytes, content_type: str
+    ) -> bytes:
+        url = f"{self.base_url}{path}"
+        req = urllib.request.Request(
+            url, data=data, headers={"Content-Type": content_type}, method=method
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return resp.read()
+
     def get_frame_jpeg(self, drone_id: str) -> VideoPacket:
         jpeg = self._request("GET", f"/api/drones/{drone_id}/frame.jpg")
         return VideoPacket(frame_id=0, unix_ms=time.time() * 1000.0, jpeg_bytes=jpeg)
+
+    def post_vision_hud(self, drone_id: str, jpeg_bytes: bytes) -> dict[str, Any]:
+        raw = self._request_bytes(
+            "POST", f"/api/drones/{drone_id}/vision/hud", jpeg_bytes, "image/jpeg"
+        )
+        return json.loads(raw.decode("utf-8"))
+
+    def post_ros_state(self, drone_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        raw = self._request("POST", f"/api/drones/{drone_id}/ros/state", payload)
+        return json.loads(raw.decode("utf-8"))
 
     @property
     def ws_base_url(self) -> str:
@@ -117,13 +137,24 @@ async def stream_control_ws(
     get_sticks: Callable[[], list[int] | None],
     stop_flag: Callable[[], bool],
     stick_rate_hz: float = 15.0,
+    on_autonomy_request: Callable[[str], None] | None = None,
 ) -> None:
-    """Bidirectional ``/ws`` session: receives telemetry batches and transmits RC sticks."""
+    """Bidirectional ``/ws`` session: receives telemetry/autonomy batches and transmits RC sticks."""
     import asyncio
     import websockets
 
     uri = f"{client.ws_base_url}/ws"
     period = 1.0 / max(1.0, stick_rate_hz)
+
+    def _dispatch(item_topic: Any, item_data: Any) -> None:
+        if not isinstance(item_data, dict) or item_data.get("drone") != drone_id:
+            return
+        if item_topic == "telemetry":
+            on_telemetry(item_data)
+        elif item_topic == "autonomy_request" and on_autonomy_request is not None:
+            action = item_data.get("action")
+            if action:
+                on_autonomy_request(str(action))
 
     async with websockets.connect(uri) as ws:
         async def reader() -> None:
@@ -136,13 +167,10 @@ async def stream_control_ws(
                 data = msg.get("data")
                 if topic == "batch" and isinstance(data, list):
                     for item in data:
-                        if item.get("topic") == "telemetry":
-                            payload = item.get("data", {})
-                            if payload.get("drone") == drone_id:
-                                on_telemetry(payload)
-                elif topic == "telemetry" and isinstance(data, dict):
-                    if data.get("drone") == drone_id:
-                        on_telemetry(data)
+                        if isinstance(item, dict):
+                            _dispatch(item.get("topic"), item.get("data"))
+                else:
+                    _dispatch(topic, data)
 
         async def writer() -> None:
             while not stop_flag():

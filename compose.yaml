@@ -17,9 +17,14 @@ services:
   ros-core:
     build:
       context: ./docker/ros-core
+      args:
+        PAWN_BUILD_JOBS: "${PAWN_BUILD_JOBS:-2}"
       additional_contexts:
+        orbslam3_patch_source: ./orbslam3_patch
+        pawn_orbslam3_source: ./pawn_ws/src/pawn_orbslam3
+        pawn_slam_source: ./pawn_ws/src/pawn_slam
+        pawn_interfaces_source: ./pawn_ws/src/pawn_interfaces
         pawn_bringup_source: ./pawn_ws/src/pawn_bringup
-        pawn_slam_source: "https://github.com/pawn-air/PAWN.git#${PAWN_SLAM_REF:-b11e324bacc0fde89d23b60cce63c7f04f9ab2ac}"
     init: true
     environment:
       ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-0}"
@@ -35,8 +40,9 @@ services:
       context: ./docker
       dockerfile: vision/Dockerfile
       additional_contexts:
+        pawn_interfaces_source: ./pawn_ws/src/pawn_interfaces
+        pawn_vision_source: ./pawn_ws/src/pawn_vision
         pawn_bringup_source: ./pawn_ws/src/pawn_bringup
-        pawn_vision_source: "https://github.com/pawn-air/PAWN.git#${PAWN_VISION_REF:-e9df8fcc3ef6cb2a1b886445da09305a3c4a78a8}"
     init: true
     environment:
       ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-0}"

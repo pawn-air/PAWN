@@ -7,11 +7,13 @@ in closed-loop simulations on macOS without ROS 2.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
 from typing import Sequence
 
 from pawn_autopilot.frontier_planner import FrontierPlanner, FrontierPlannerConfig
 from pawn_autopilot.models import (
+    ActiveInspectionGoal,
     AutopilotMode,
     ControlCommand,
     Frontier,
@@ -21,6 +23,66 @@ from pawn_autopilot.models import (
     wrap_angle,
 )
 from pawn_autopilot.path_planner import PlannerConfig, VoxelPathPlanner
+
+_INSPECTION_PRIORITY_RANK: dict[str, int] = {
+    "CRITICAL": 3,
+    "HIGH": 2,
+    "MEDIUM": 1,
+    "LOW": 0,
+}
+
+
+def parse_active_inspection_goals_json(raw: str) -> list[ActiveInspectionGoal]:
+    """Parse active inspection goals JSON from dict wrapper, list, or single dict."""
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+
+    if isinstance(payload, dict):
+        if "goals" in payload:
+            raw_items = payload["goals"]
+            if not isinstance(raw_items, list):
+                return []
+        else:
+            raw_items = [payload]
+    elif isinstance(payload, list):
+        raw_items = payload
+    else:
+        return []
+
+    goals: list[ActiveInspectionGoal] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        action = item.get("action")
+        if not isinstance(action, str) or not action.strip():
+            continue
+        try:
+            raw_track_id = item.get("track_id", item.get("target_track_id", 0))
+            track_id = int(0 if raw_track_id is None else raw_track_id)
+            raw_duration = item.get("duration_sec", 2.0)
+            duration_sec = float(2.0 if raw_duration is None else raw_duration)
+            if not math.isfinite(duration_sec):
+                continue
+        except (TypeError, ValueError):
+            continue
+        reason_val = item.get("reason", "")
+        reason = "" if reason_val is None else str(reason_val)
+        priority_val = item.get("priority", "MEDIUM")
+        priority = "MEDIUM" if priority_val is None else str(priority_val).upper()
+        goals.append(
+            ActiveInspectionGoal(
+                action=action.strip(),
+                track_id=track_id,
+                reason=reason,
+                priority=priority,
+                duration_sec=duration_sec,
+            )
+        )
+    return goals
 
 
 @dataclass
@@ -39,6 +101,14 @@ class AutopilotConfig:
     low_battery_rth_pct: float = 20.0
     breadcrumb_spacing_m: float = 0.50
     max_no_frontier_cycles: int = 5
+    auto_takeoff_on_explore: bool = False
+    auto_land_on_rth: bool = False
+    takeoff_wait_sec: float = 2.5
+    inspection_step_back_speed: float = 0.25
+    inspection_orbit_speed: float = 0.25
+    inspection_yaw_rate: float = 0.35
+    inspection_duration_sec: float = 2.0
+    inspection_cooldown_sec: float = 8.0
 
 
 class AutopilotController:
@@ -69,6 +139,28 @@ class AutopilotController:
         self._collision_warning: bool = False
         self._no_frontier_cycles: int = 0
 
+        self.is_airborne: bool = False
+        self._pending_commands: list[str] = []
+        self._takeoff_wait_until: float | None = None
+        self._takeoff_wait_pending: bool = False
+        self._active_inspection: ActiveInspectionGoal | None = None
+        self._inspection_deadline: float | None = None
+        self._last_inspection_end_time: float | None = None
+
+    def set_airborne(self, airborne: bool) -> None:
+        self.is_airborne = bool(airborne)
+
+    def pop_pending_commands(self) -> list[str]:
+        commands = list(self._pending_commands)
+        self._pending_commands.clear()
+        return commands
+
+    def _clear_inspection(self, ended_at_sec: float | None = None) -> None:
+        self._active_inspection = None
+        self._inspection_deadline = None
+        if ended_at_sec is not None:
+            self._last_inspection_end_time = ended_at_sec
+
     # --- State updates ---
 
     def update_pose(self, pose: Pose3D, now_sec: float) -> None:
@@ -86,7 +178,7 @@ class AutopilotController:
     def update_battery(self, battery_pct: float) -> None:
         self.battery_pct = battery_pct
         if (
-            self.mode == AutopilotMode.EXPLORING
+            self.mode in (AutopilotMode.EXPLORING, AutopilotMode.INSPECTING)
             and battery_pct <= self.config.low_battery_rth_pct
         ):
             self.trigger_rth()
@@ -108,20 +200,68 @@ class AutopilotController:
         self._closest_obstacle = vector_world
         self._collision_warning = collision_warning
 
+    def update_active_inspection_goals(
+        self, goals: Sequence[ActiveInspectionGoal], now_sec: float
+    ) -> bool:
+        """Activate the highest-priority inspection maneuver if in EXPLORING and off cooldown."""
+        if not goals:
+            return False
+        if self.mode != AutopilotMode.EXPLORING or self._collision_warning:
+            return False
+        if (
+            self._last_inspection_end_time is not None
+            and (now_sec - self._last_inspection_end_time) < self.config.inspection_cooldown_sec
+        ):
+            return False
+
+        best_goal = max(
+            goals,
+            key=lambda goal: _INSPECTION_PRIORITY_RANK.get(goal.priority.upper(), -1),
+        )
+        duration = (
+            best_goal.duration_sec
+            if best_goal.duration_sec > 0.0
+            else self.config.inspection_duration_sec
+        )
+        self._active_inspection = best_goal
+        self._inspection_deadline = now_sec + duration
+        self.mode = AutopilotMode.INSPECTING
+        return True
+
     # --- Operator / Mission triggers ---
 
-    def start_exploration(self) -> bool:
+    def start_exploration(self, now_sec: float | None = None) -> bool:
         if self.current_pose is None:
             return False
+        self._clear_inspection()
         self.mode = AutopilotMode.EXPLORING
         self._no_frontier_cycles = 0
         self.active_path = []
         self.active_goal = None
+        if self.config.auto_takeoff_on_explore and not self.is_airborne:
+            self._pending_commands.append("takeoff")
+            self.is_airborne = True
+            if self.config.takeoff_wait_sec > 0.0:
+                if now_sec is not None:
+                    self._takeoff_wait_until = now_sec + self.config.takeoff_wait_sec
+                    self._takeoff_wait_pending = False
+                else:
+                    self._takeoff_wait_until = None
+                    self._takeoff_wait_pending = True
+            else:
+                self._takeoff_wait_until = None
+                self._takeoff_wait_pending = False
+        else:
+            self._takeoff_wait_until = None
+            self._takeoff_wait_pending = False
         return True
 
     def trigger_rth(self) -> bool:
         if self.current_pose is None or self.home_pose is None:
             return False
+        self._clear_inspection()
+        self._takeoff_wait_until = None
+        self._takeoff_wait_pending = False
         self.mode = AutopilotMode.RTH
         self.active_path = []
         self.active_goal = self.home_pose.position
@@ -129,9 +269,13 @@ class AutopilotController:
 
     def manual_override(self) -> None:
         """FR-041: Immediately suspend autonomous control and hand back to operator."""
+        self._clear_inspection()
+        self._takeoff_wait_until = None
+        self._takeoff_wait_pending = False
         self.mode = AutopilotMode.MANUAL_OVERRIDE
         self.active_path = []
         self.active_goal = None
+        self._pending_commands.append("hover")
 
     # --- Main control tick ---
 
@@ -146,15 +290,53 @@ class AutopilotController:
             or self.last_pose_time is None
             or (now_sec - self.last_pose_time) > self.config.pose_timeout_sec
         ):
+            self._clear_inspection()
             self.mode = AutopilotMode.LOST_LOCALIZATION
             self.active_path = []
             return ControlCommand.hover()
 
+        if self.mode == AutopilotMode.INSPECTING:
+            return self._step_inspect(now_sec)
         if self.mode == AutopilotMode.EXPLORING:
+            if self._takeoff_wait_pending:
+                self._takeoff_wait_until = now_sec + self.config.takeoff_wait_sec
+                self._takeoff_wait_pending = False
+            if self._takeoff_wait_until is not None:
+                if now_sec < self._takeoff_wait_until:
+                    return ControlCommand.hover()
+                self._takeoff_wait_until = None
             return self._step_explore()
         if self.mode == AutopilotMode.RTH:
             return self._step_rth()
 
+        return ControlCommand.hover()
+
+    def _step_inspect(self, now_sec: float) -> ControlCommand:
+        if (
+            self._active_inspection is None
+            or self._inspection_deadline is None
+            or self._collision_warning
+            or now_sec >= self._inspection_deadline
+        ):
+            self._clear_inspection(ended_at_sec=now_sec)
+            self.mode = AutopilotMode.EXPLORING
+            return ControlCommand.hover()
+
+        action = self._active_inspection.action
+        if action == "STEP_BACK_AND_TILT":
+            return ControlCommand(
+                vx=-self.config.inspection_step_back_speed,
+                vy=0.0,
+                vz=0.10,
+                wz=0.0,
+            )
+        if action == "ORBIT_ARC_30_DEG":
+            return ControlCommand(
+                vx=0.0,
+                vy=self.config.inspection_orbit_speed,
+                vz=0.0,
+                wz=-self.config.inspection_yaw_rate,
+            )
         return ControlCommand.hover()
 
     def _step_explore(self) -> ControlCommand:
@@ -176,15 +358,21 @@ class AutopilotController:
             self.active_path = []
         return cmd
 
+    def _complete_rth_landing(self) -> ControlCommand:
+        self.mode = AutopilotMode.LANDED_HOME
+        self.active_path = []
+        self.active_goal = None
+        if self.config.auto_land_on_rth:
+            self._pending_commands.append("land")
+            self.is_airborne = False
+        return ControlCommand.hover()
+
     def _step_rth(self) -> ControlCommand:
         assert self.current_pose is not None
         assert self.home_pose is not None
 
         if self.current_pose.position.distance_to(self.home_pose.position) <= self.config.home_tolerance_m:
-            self.mode = AutopilotMode.LANDED_HOME
-            self.active_path = []
-            self.active_goal = None
-            return ControlCommand.hover()
+            return self._complete_rth_landing()
 
         if not self.active_path:
             path = self.path_planner.plan(self.current_pose.position, self.home_pose.position)
@@ -198,10 +386,7 @@ class AutopilotController:
 
         cmd, reached = self._follow_active_path(self.config.home_tolerance_m)
         if reached:
-            self.mode = AutopilotMode.LANDED_HOME
-            self.active_path = []
-            self.active_goal = None
-            return ControlCommand.hover()
+            return self._complete_rth_landing()
         return cmd
 
     def _plan_next_frontier(self) -> bool:

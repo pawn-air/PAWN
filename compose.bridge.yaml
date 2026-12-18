@@ -4,10 +4,11 @@ services:
       context: ./docker
       dockerfile: ros-package/Dockerfile
       args:
-        PAWN_PACKAGE: ${PAWN_BRIDGE_PACKAGE:?Set PAWN_BRIDGE_PACKAGE to the GCS bridge ROS package name}
+        PAWN_PACKAGE: ${PAWN_BRIDGE_PACKAGE:-pawn_gcs_bridge}
       additional_contexts:
+        pawn_interfaces_source: ./pawn_ws/src/pawn_interfaces
         pawn_bringup_source: ./pawn_ws/src/pawn_bringup
-        pawn_package_source: ${PAWN_BRIDGE_SOURCE:?Set PAWN_BRIDGE_SOURCE to the ROS package source directory or pinned Git context}
+        pawn_package_source: ${PAWN_BRIDGE_SOURCE:-./pawn_ws/src/pawn_gcs_bridge}
     init: true
     environment:
       ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-0}"
@@ -21,8 +22,8 @@ services:
       - pawn_bringup
       - bringup.launch.py
       - role:=bridge
-      - "bridge_package:=${PAWN_BRIDGE_PACKAGE:?Set PAWN_BRIDGE_PACKAGE to the GCS bridge ROS package name}"
-      - "bridge_launch:=${PAWN_BRIDGE_LAUNCH:?Set PAWN_BRIDGE_LAUNCH to the GCS bridge launch filename}"
+      - "bridge_package:=${PAWN_BRIDGE_PACKAGE:-pawn_gcs_bridge}"
+      - "bridge_launch:=${PAWN_BRIDGE_LAUNCH:-gcs_bridge.launch.py}"
 
   ros-core:
     command:
@@ -35,7 +36,7 @@ services:
       - settings_path:=/data/camera.yaml
     volumes:
       - type: bind
-        source: ${PAWN_CAMERA_SETTINGS:?Set PAWN_CAMERA_SETTINGS to the camera calibration YAML}
+        source: ${PAWN_CAMERA_SETTINGS:-./pawn_ws/src/pawn_bringup/config/tello_960x720.yaml}
         target: /data/camera.yaml
         read_only: true
         bind:
