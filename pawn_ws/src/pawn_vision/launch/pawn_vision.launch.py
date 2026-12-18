@@ -3,6 +3,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
     drone_id_arg = DeclareLaunchArgument(
@@ -25,7 +26,7 @@ def generate_launch_description():
         name='pawn_vision_node',
         namespace=['drone_', drone_id],
         parameters=[{
-            'drone_id': drone_id,
+            'drone_id': ParameterValue(drone_id, value_type=int),
             'mode': mode,
         }],
         output='screen'
