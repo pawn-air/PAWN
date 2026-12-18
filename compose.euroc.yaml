@@ -1,0 +1,19 @@
+services:
+  ros-core:
+    command:
+      - ros2
+      - launch
+      - pawn_bringup
+      - bringup.launch.py
+      - role:=ros-core
+      - camera_source:=euroc
+      - dataset_path:=/data/euroc
+      - enable_mapping:=true
+      - rviz:=false
+    volumes:
+      - type: bind
+        source: ${PAWN_EUROC_DIR:?Set PAWN_EUROC_DIR to the EuRoC sequence directory}
+        target: /data/euroc
+        read_only: true
+        bind:
+          create_host_path: false

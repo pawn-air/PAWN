@@ -1,0 +1,42 @@
+services:
+  bridge:
+    build:
+      context: ./docker
+      dockerfile: ros-package/Dockerfile
+      args:
+        PAWN_PACKAGE: ${PAWN_BRIDGE_PACKAGE:?Set PAWN_BRIDGE_PACKAGE to the GCS bridge ROS package name}
+      additional_contexts:
+        pawn_bringup_source: ./pawn_ws/src/pawn_bringup
+        pawn_package_source: ${PAWN_BRIDGE_SOURCE:?Set PAWN_BRIDGE_SOURCE to the ROS package source directory or pinned Git context}
+    init: true
+    environment:
+      ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-0}"
+      PAWN_GCS_URL: "${PAWN_GCS_URL:-http://gcs:8080}"
+    depends_on:
+      gcs:
+        condition: service_healthy
+    command:
+      - ros2
+      - launch
+      - pawn_bringup
+      - bringup.launch.py
+      - role:=bridge
+      - "bridge_package:=${PAWN_BRIDGE_PACKAGE:?Set PAWN_BRIDGE_PACKAGE to the GCS bridge ROS package name}"
+      - "bridge_launch:=${PAWN_BRIDGE_LAUNCH:?Set PAWN_BRIDGE_LAUNCH to the GCS bridge launch filename}"
+
+  ros-core:
+    command:
+      - ros2
+      - launch
+      - pawn_bringup
+      - bringup.launch.py
+      - role:=ros-core
+      - camera_source:=external
+      - settings_path:=/data/camera.yaml
+    volumes:
+      - type: bind
+        source: ${PAWN_CAMERA_SETTINGS:?Set PAWN_CAMERA_SETTINGS to the camera calibration YAML}
+        target: /data/camera.yaml
+        read_only: true
+        bind:
+          create_host_path: false

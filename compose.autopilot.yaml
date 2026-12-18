@@ -1,0 +1,23 @@
+services:
+  autopilot:
+    build:
+      context: ./docker
+      dockerfile: ros-package/Dockerfile
+      args:
+        PAWN_PACKAGE: pawn_autopilot
+      additional_contexts:
+        pawn_bringup_source: ./pawn_ws/src/pawn_bringup
+        pawn_package_source: ${PAWN_AUTOPILOT_SOURCE:?Set PAWN_AUTOPILOT_SOURCE to the ROS package source directory or pinned Git context}
+    init: true
+    environment:
+      ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-0}"
+    depends_on:
+      ros-core:
+        condition: service_healthy
+    command:
+      - ros2
+      - launch
+      - pawn_bringup
+      - bringup.launch.py
+      - role:=autopilot
+      - "autopilot_launch:=${PAWN_AUTOPILOT_LAUNCH:?Set PAWN_AUTOPILOT_LAUNCH to the autopilot launch filename}"

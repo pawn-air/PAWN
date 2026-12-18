@@ -1,0 +1,56 @@
+name: pawn-test
+
+services:
+  gcs:
+    build:
+      context: ./pawn_ws/src/pawn_gcs
+      dockerfile: ../../../docker/gcs/Dockerfile
+    init: true
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/api/meta', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ros-core:
+    build:
+      context: ./docker/ros-core
+      additional_contexts:
+        pawn_bringup_source: ./pawn_ws/src/pawn_bringup
+        pawn_slam_source: "https://github.com/pawn-air/PAWN.git#${PAWN_SLAM_REF:-b11e324bacc0fde89d23b60cce63c7f04f9ab2ac}"
+    init: true
+    environment:
+      ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-0}"
+    command: ["sleep", "infinity"]
+    healthcheck:
+      test: ["CMD", "pawn-ros-entrypoint", "bash", "-c", "ros2 pkg prefix pawn_bringup && ros2 pkg prefix pawn_orbslam3"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  vision:
+    build:
+      context: ./docker
+      dockerfile: vision/Dockerfile
+      additional_contexts:
+        pawn_bringup_source: ./pawn_ws/src/pawn_bringup
+        pawn_vision_source: "https://github.com/pawn-air/PAWN.git#${PAWN_VISION_REF:-e9df8fcc3ef6cb2a1b886445da09305a3c4a78a8}"
+    init: true
+    environment:
+      ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-0}"
+    depends_on:
+      ros-core:
+        condition: service_healthy
+    command: ["ros2", "launch", "pawn_bringup", "bringup.launch.py", "role:=vision"]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pawn-ros-entrypoint ros2 topic info --no-daemon --spin-time 2
+          /drone_1/vision/hud_annotated | grep -Eq '^Publisher count: [1-9]'
+      interval: 10s
+      timeout: 8s
+      start_period: 90s
+      retries: 6
