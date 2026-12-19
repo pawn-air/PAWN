@@ -48,6 +48,7 @@ def main(argv=None) -> None:
     ap.add_argument("session")
     ap.add_argument("--flight", type=int, help="only flight N (1-based)")
     ap.add_argument("--rate", type=float, default=1.0, help="playback speed (default 1: as recorded)")
+    ap.add_argument("--drone", help="play it as this drone (default: the one that recorded it)")
     ap.add_argument("--no-wait", action="store_true", help="do not wait for a subscriber")
     a = ap.parse_args(remove_ros_args(argv)[1:] if argv is not None else remove_ros_args()[1:])
     s = Session(a.session)
@@ -57,7 +58,7 @@ def main(argv=None) -> None:
     if a.flight:
         f = s.flights()[a.flight - 1]
         t0, t1 = f.t_start, f.t_end
-    ns = s.meta.get("drone", "tello1")
+    ns = a.drone or s.meta.get("drone", "tello1")
 
     rclpy.init()
     node = rclpy.create_node("session_player")

@@ -67,3 +67,14 @@ class Sim3:
 
     def points(self, X: np.ndarray) -> np.ndarray:
         return self.s * np.asarray(X, float).reshape(-1, 3) @ self.R.T + self.t
+
+    def inverse(self) -> Sim3:
+        return Sim3(1.0 / self.s, self.R.T, -self.R.T @ self.t / self.s)
+
+    def __matmul__(self, other: Sim3) -> Sim3:
+        """x -> self(other(x))."""
+        return Sim3(self.s * other.s, self.R @ other.R, self.s * self.R @ other.t + self.t)
+
+    @staticmethod
+    def identity() -> Sim3:
+        return Sim3(1.0, np.eye(3), np.zeros(3))

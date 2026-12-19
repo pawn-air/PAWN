@@ -36,6 +36,35 @@ class TrackResult:
     keypoints: np.ndarray | None = field(default=None, repr=False)   # (N, 2) pixels of the inliers, for drawing
 
 
+@dataclass(frozen=True, eq=False)
+class Landmarks:
+    """Map points with what is needed to recognise them from another camera."""
+    xyz: np.ndarray                 # (N, 3) in the map frame
+    des: np.ndarray = field(repr=False)      # (N, 32) uint8 ORB descriptors
+    n_obs: np.ndarray = field(repr=False)    # (N,) keyframes that see the point
+
+    def __len__(self) -> int:
+        return len(self.xyz)
+
+    @staticmethod
+    def empty() -> Landmarks:
+        return Landmarks(np.empty((0, 3)), np.empty((0, 32), np.uint8), np.empty(0, int))
+
+
+@dataclass(frozen=True, eq=False)
+class Features:
+    """Keypoints of one image: undistorted normalised coordinates (x/z, y/z in camera_optical_frame) and ORB."""
+    xn: np.ndarray                  # (N, 2)
+    des: np.ndarray = field(repr=False)      # (N, 32) uint8
+
+    def __len__(self) -> int:
+        return len(self.xn)
+
+    @staticmethod
+    def empty() -> Features:
+        return Features(np.empty((0, 2)), np.empty((0, 32), np.uint8))
+
+
 class Tracker(ABC):
     name = "tracker"
     idle_s = 0.0        # seconds track() spent waiting (e.g. for the recorded frame rate), not working
@@ -50,11 +79,20 @@ class Tracker(ABC):
 
     def map_points(self) -> np.ndarray:
         """Current map points in the map frame, (N, 3). Empty if the tracker does not expose them."""
-        return np.empty((0, 3))
+        return self.landmarks()[0].xyz
 
-    def finish(self, results: list[TrackResult]) -> tuple[list[TrackResult], dict[int, np.ndarray]]:
+    def landmarks(self) -> tuple[Landmarks, list[int] | None]:
+        """The current map's points, and the ids of all maps that still exist (None: all of them). A map can
+        disappear: merged into another one, or dropped."""
+        return Landmarks.empty(), None
+
+    def features(self) -> Features:
+        """Keypoints of the last image, all of them (TrackResult.keypoints: only the matched ones)."""
+        return Features.empty()
+
+    def finish(self, results: list[TrackResult]) -> tuple[list[TrackResult], dict[int, Landmarks]]:
         """End of the sequence: the results with final poses (a SLAM system refines its past poses by bundle
-        adjustment and loop closing) and the final points of every map, {map_id: (N, 3)}. Default: unchanged."""
+        adjustment and loop closing) and the final points of every map. Default: unchanged, no points."""
         return results, {}
 
     def close(self) -> None:
@@ -104,3 +142,27 @@ def read_results(path) -> list[TrackResult]:
             out.append(TrackResult(float(d["t"]), TrackState(d["state"]), T, int(d["map_id"]), d["keyframe"] == "1",
                                    int(d["n_inliers"])))
     return out
+
+
+def write_map(folder, landmarks: dict[int, Landmarks], keyframes: dict[float, Features]) -> None:
+    """``landmarks.npz`` (every map's final points) and ``keyframes.npz`` (features by image time): what it takes to
+    match this run against another one (offline/merge.py)."""
+    lm = list(landmarks.values()) or [Landmarks.empty()]
+    np.savez_compressed(folder / "landmarks.npz", xyz=np.concatenate([x.xyz for x in lm]),
+                        des=np.concatenate([x.des for x in lm]), n_obs=np.concatenate([x.n_obs for x in lm]),
+                        map_id=np.repeat(np.array(list(landmarks), int), [len(x) for x in landmarks.values()]))
+    kf = list(keyframes.values()) or [Features.empty()]
+    np.savez_compressed(folder / "keyframes.npz", t=np.array(list(keyframes), float),
+                        n=np.array([len(x) for x in keyframes.values()], int),
+                        xn=np.concatenate([x.xn for x in kf]), des=np.concatenate([x.des for x in kf]))
+
+
+def read_map(folder) -> tuple[dict[int, Landmarks], dict[float, Features]]:
+    a, k = np.load(folder / "landmarks.npz"), np.load(folder / "keyframes.npz")
+    maps = {}
+    for m in np.unique(a["map_id"]):
+        i = a["map_id"] == m
+        maps[int(m)] = Landmarks(a["xyz"][i], a["des"][i], a["n_obs"][i])
+    end = np.cumsum(k["n"])
+    xn, des = k["xn"], k["des"]
+    return maps, {float(t): Features(xn[e - n:e], des[e - n:e]) for t, n, e in zip(k["t"], k["n"], end)}

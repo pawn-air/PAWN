@@ -2,7 +2,8 @@
 
 The exact inverse of the conventions verified on real recordings (offline/telemetry_track.py, transforms
 ``tello_attitude_to_rot``): attitude in whole degrees with aircraft signs, vgx/vgy/vgz in whole dm/s in the
-yaw-0 frame (x = heading where yaw reads 0, y right, z down), h in cm rounded to 10 cm, ~10 Hz. So the telemetry
+yaw-0 frame (x = heading where yaw reads 0, y right, z down), h in cm rounded to 10 cm, tof (distance
+to the floor) in whole cm, ~10 Hz. So the telemetry
 track of this telemetry reproduces the trajectory up to that quantisation, and the fusion can be checked against
 exact ground truth.
 """
@@ -46,6 +47,9 @@ def simulate_telemetry(trajectory: list[tuple[float, Pose]], rate: float = 10.0,
         "roll": np.round(rpy[:, 0]), "pitch": np.round(-rpy[:, 1]), "yaw": np.round(yaw),
         "vgx": np.round(10 * vx), "vgy": np.round(-10 * vy), "vgz": np.round(-10 * vel[:, 2]),
         "h": 10 * np.round(10 * pos[:, 2]),
+        # the beam leans with the drone, so the distance to the floor is longer than the height
+        "tof": np.round(100 * pos[:, 2] / np.array([trajectory[i][1].R[2, 2] for i in idx])
+                        + rng.normal(0.0, 1.0, len(ts))),
         "time": np.floor(ts - ts[0]),                  # motor time: the whole span is one flight
     }
     return Telemetry(cols)

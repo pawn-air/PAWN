@@ -1,14 +1,15 @@
 """SLAM + telemetry fusion on simulated Tello telemetry: a fake tracker returns the truth in an arbitrary map frame."""
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from pawn_slam.common.transforms import Pose, base_to_optical, rot_from_rpy
 from pawn_slam.fusion.metric import estimate_time_offset
-from pawn_slam.offline.fuse import TelemetrySampler, first_leg, fuse
+from pawn_slam.offline.fuse import TelemetrySampler, first_leg, fuse, fuse_maps
 from pawn_slam.offline.telemetry_track import telemetry_track
-from pawn_slam.synthetic.scene import forward_back, square
+from pawn_slam.synthetic.scene import forward_back, square, waypoint_trajectory
 from pawn_slam.synthetic.telemetry import simulate_telemetry
 from pawn_slam.tracking.base import TrackResult, TrackState, read_results, write_results
 
@@ -74,8 +75,10 @@ def test_gravity_error_does_not_bias_the_scale():
     sampler = TelemetrySampler(tel, telemetry_track(tel).yaw0_deg, DELAY)
     fused = fuse(res, sampler, MOUNT)
     assert fused[90].scale == pytest.approx(1.0, rel=0.04)          # end of the first leg, t = 6 s
-    old = fuse(res, sampler, MOUNT, height_corr_time=0.0)           # every frame an independent height
+    old = fuse(res, sampler, MOUNT, sigma_tilt_deg=0.01)      # blind to the tilt
     assert abs(old[90].scale - 1) > 1.5 * abs(fused[90].scale - 1)
+    p, gt = fused[90].T_world_base, dict(traj)[fused[90].t]
+    assert abs(p.t[2] - gt.t[2]) < 0.03
 
 
 def test_two_maps_and_a_tracking_gap():
@@ -91,11 +94,33 @@ def test_two_maps_and_a_tracking_gap():
     assert steps.max() < 0.15                                       # no jumps at the gap or the map change
 
 
-def test_follows_scale_drift():
+def test_drifting_map_gets_its_average_scale():
+    """A map is placed as a whole: one that stretches from 1.0 to 1.2 gets a scale in between, not the last one."""
     traj = forward_back(15.0)
-    res = fake_tracker(traj, [(0.0, 1.0, (0.0, 0.0, 0.0))], drift=0.015)      # +20 % after 13 s
+    res = fake_tracker(traj, [(0.0, 1.0, (0.0, 0.0, 0.0))], drift=0.015)
     fused, _ = run(forward_back(30.0), res)
-    assert fused[150].scale == pytest.approx(1.15, rel=0.07)                  # t = 10 s, moving
+    assert fused[-1].scale == pytest.approx(1.1, rel=0.05)
+
+
+def test_height_changes_fix_a_wrong_velocity():
+    """The optical-flow velocity 15 % too low, as on one real flight: climbing by 0.8 m finds the scale anyway, the
+    map's floor is level and at z = 0, and a table under the drone (0.7 m, 1 s) changes nothing."""
+    def climb(fps):
+        return waypoint_trajectory([(0, 0, 0, 0.5, 0), (4, 2.0, 0, 0.5, 0), (3, 2.0, 0.3, 1.3, 0),
+                                    (5, 0.0, 0.3, 1.3, 0), (3, 0.0, 0.0, 0.6, 0)], fps)
+    traj = climb(15.0)
+    res = fake_tracker(traj, [(0.0, 5.0, (0.4, -0.3, 0.2))])
+    tel = simulate_telemetry(climb(30.0), delay=0.0)
+    for k in ("vgx", "vgy", "vgz"):
+        tel.columns[k] = np.round(tel.columns[k] * 0.85)
+    table = (tel.t > 9.0) & (tel.t < 10.0)
+    tel.columns["tof"] = np.where(table, tel.columns["tof"] - 70, tel.columns["tof"])
+    sampler = TelemetrySampler(tel, telemetry_track(tel).yaw0_deg)
+    fused, maps = fuse_maps(res, sampler, MOUNT)
+    assert maps[0].s == pytest.approx(5.0, rel=0.04)
+    floor = [(r.T_map_cam.R @ (traj[i][1] @ MOUNT).R.T @ ([x, y, 0.0] - (traj[i][1] @ MOUNT).t) / 5.0 + r.T_map_cam.t)
+             for i, r in [(60, res[60])] for x in (0.0, 4.0) for y in (-1.0, 1.0)]
+    assert np.abs(maps[0].points(np.array(floor))[:, 2]).max() < 0.1
 
 
 def test_tracking_gap_inside_one_map_is_not_counted_twice():
@@ -143,3 +168,53 @@ def test_fuse_command_on_a_saved_run(tmp_path):
     write_results(tmp_path / "track" / "online.csv", res)
     assert main(["synthetic:forward_back", "-o", str(tmp_path / "out"), "--track", str(tmp_path / "track")]) == 0
     assert {p.name for p in (tmp_path / "out").iterdir()} == {"fused.tum", "telemetry.tum", "fused.png"}
+
+
+def there_and_away(fps):
+    """2 m forward, 1.5 m to the side, back to the start."""
+    return waypoint_trajectory([(0, 0, 0, 1.0, 0), (5, 2.0, 0, 1.0, 0), (5, 2.0, 1.5, 1.0, 0), (6, 0, 0, 1.0, 0)], fps)
+
+
+@pytest.mark.parametrize("away", ["lost", "other map"])
+def test_back_in_a_known_map_removes_the_drift(away):
+    """Map 0, then 5 s without it (lost, or tracked in a new map that ORB-SLAM3 later merges into map 0) while the
+    telemetry is 0.15 m/s off: once back in map 0, position and scale are those of map 0 again."""
+    traj = there_and_away(15.0)
+    home = fake_tracker(traj, [(0.0, 2.0, (0.2, 0.1, 0.5))])
+    other = {r.t: r for r in fake_tracker(traj, [(0.0, 2.0, (0, 0, 0)), (6.0, 0.4, (1.0, 0.0, 0.0))])}
+    gap = [r for r in home if 6.0 <= r.t < 11.0]
+    res = [r if not 6.0 <= r.t < 11.0 else other[r.t] if away == "other map"
+           else TrackResult(r.t, TrackState.LOST, None, 0) for r in home]
+    tel = simulate_telemetry(there_and_away(30.0), delay=0.0)
+    sampler = TelemetrySampler(tel, telemetry_track(tel).yaw0_deg)
+
+    def biased(t):
+        s = sampler(t)
+        return s if s is None or not 6.0 <= t < 11.0 else replace(s, v=s.v + [0.0, 0.15, 0.0])
+    fused = {f.t: f for f in fuse(res, biased, MOUNT)}
+    gt = dict(traj)
+
+    def err(t):
+        return np.linalg.norm(fused[t].T_world_base.t - gt[t].t)
+    last, back = gap[-1].t, next(r.t for r in res if r.t >= 11.0)
+    assert err(last) > 0.4 and err(back) < 0.2 and err(traj[-1][0]) < 0.2
+    assert fused[back].source == "slam" and fused[back].scale == pytest.approx(2.0, rel=0.08)
+
+
+def test_a_track_that_stops_following_is_dropped():
+    """SLAM freezes but reports OK (seen in the GCS simulator): the telemetry takes over, then the map is used again."""
+    from pawn_slam.fusion.metric import MetricFusion
+    wp = [(0, 0, 0, 1, 0), (5, 0, 0, 1, 0), (4, 2.4, 0, 1, 0), (4, 0, 0, 1, 0), (4, 2.4, 0, 1, 0), (4, 0, 0, 1, 0)]
+    traj, fast = (waypoint_trajectory(wp, fps) for fps in (15.0, 30.0))
+    res = fake_tracker(traj, [(0.0, 3.0, (0.5, -1.2, 2.0))])
+    stuck = next(r for r in res if r.t >= 9.0)
+    frozen = [replace(r, T_map_cam=stuck.T_map_cam) if 9.0 <= r.t < 13.0 else r for r in res]
+    for results, n in ((res, 0), (frozen, 1)):
+        tel = simulate_telemetry(fast, delay=DELAY)
+        sampler = TelemetrySampler(tel, telemetry_track(tel).yaw0_deg, DELAY)
+        f = MetricFusion(MOUNT)
+        fused = [f.step(r, sampler) for r in results]
+        assert len(f.rejected) == n
+        assert fused[-1].source == "slam"
+        e = errors(fused, traj)[0]
+        assert e.max() < 1.0 and e[-1] < 0.25           # without the check up to 2.4 m

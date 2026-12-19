@@ -20,11 +20,13 @@ import numpy as np
 from ..common.align import Sim3
 from ..common.transforms import Pose
 from ..fusion.metric import FusedPose, MetricFusion
+from ..mapping.submaps import DroneMap
 from ..offline.fuse import TelemetrySampler
 from ..offline.session import Telemetry
-from ..tracking.base import Tracker, TrackResult
+from ..tracking.base import Features, Landmarks, Tracker, TrackResult
 
 FIELDS = ("roll", "pitch", "yaw", "vgx", "vgy", "vgz", "h")
+OPTIONAL = "tof"        # a better height than h, if the drone sends it
 KEEP_S = 4.0            # s of telemetry kept; the fusion looks back well under 1 s
 
 
@@ -34,7 +36,8 @@ class LiveOutput:
     result: TrackResult
     fused: FusedPose
     map_to_world: Sim3 | None           # places the current map in world; None while its scale is unknown
-    map_points: np.ndarray | None       # in the map frame, only with keyframes
+    landmarks: Landmarks | None         # the current map's points in its own frame, only with keyframes
+    features: Features | None           # the image's keypoints, only with keyframes
 
 
 class LiveSlam:
@@ -44,18 +47,20 @@ class LiveSlam:
         self._tel: deque[tuple[float, ...]] = deque()
         self._yaw0: float | None = None
         self._sampler: TelemetrySampler | None = None
-        self._pending: deque[tuple[np.ndarray, TrackResult, np.ndarray | None]] = deque()
+        self._pending: deque[tuple] = deque()       # (image, result, landmarks, alive maps, features)
+        self.drone_map = DroneMap()                 # every map of this drone, in world
         self._last_image = -math.inf
 
     def add_telemetry(self, t: float, state: dict) -> bool:
         """False if the sample was not usable (a field missing or not a number, or not newer than the last)."""
         try:
             row = (float(t), *(float(state[k]) for k in FIELDS))
+            tof = float(state.get(OPTIONAL, math.nan))
         except (KeyError, TypeError, ValueError):
             return False
         if not all(map(math.isfinite, row)) or (self._tel and row[0] <= self._tel[-1][0]):
             return False
-        self._tel.append(row)
+        self._tel.append((*row, tof))
         while self._tel[0][0] < row[0] - KEEP_S:
             self._tel.popleft()
         if self._yaw0 is None:
@@ -69,19 +74,24 @@ class LiveSlam:
             return None
         self._last_image = t
         r = self.tracker.track(t, image)
-        self._pending.append((image, r, self.tracker.map_points() if r.keyframe else None))
+        landmarks, alive = self.tracker.landmarks() if r.keyframe else (None, None)
+        self._pending.append((image, r, landmarks, alive, self.tracker.features() if r.keyframe else None))
         return r
 
     def poll(self) -> list[LiveOutput]:
         out = []
         while self._pending:
-            image, r, points = self._pending[0]
+            image, r, landmarks, alive, features = self._pending[0]
             have = self._tel[-1][0] if len(self._tel) > 1 else -math.inf      # two: to interpolate
             if have < r.t + self.time_offset and self._last_image - r.t < self.max_wait:
                 break
             self._pending.popleft()
             fused = self.fusion.step(r, self._sample)
-            out.append(LiveOutput(image, r, fused, self.fusion.map_to_world(r), points))
+            placed = self.fusion.map_to_world(r)
+            if landmarks is not None:
+                self.drone_map.update(r.map_id, landmarks, placed, alive)
+            self.drone_map.place(r.map_id, placed)
+            out.append(LiveOutput(image, r, fused, placed, landmarks, features))
         return out
 
     def _sample(self, t: float):
@@ -89,6 +99,6 @@ class LiveSlam:
             return None
         if self._sampler is None:
             a = np.array(self._tel)
-            self._sampler = TelemetrySampler(Telemetry({k: a[:, i] for i, k in enumerate(("t", *FIELDS))}), self._yaw0,
+            self._sampler = TelemetrySampler(Telemetry({k: a[:, i] for i, k in enumerate(("t", *FIELDS, OPTIONAL))}), self._yaw0,
                                              self.time_offset)
         return self._sampler(t)

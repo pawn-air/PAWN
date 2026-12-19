@@ -63,5 +63,5 @@ echo "== pawn_orbslam3 driver"
 cmake -S "$PKG/backends/orbslam3" -B "$DEPS/build/pawn_orbslam3" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DORB_SLAM3_DIR="$ORB" -DCMAKE_PREFIX_PATH="$DEPS/install" >/dev/null
 cmake --build "$DEPS/build/pawn_orbslam3" -j "$JOBS"
-cp "$DEPS/build/pawn_orbslam3/pawn_orbslam3" "$DEPS/bin/"
+install -m 755 "$DEPS/build/pawn_orbslam3/pawn_orbslam3" "$DEPS/bin/"     # also while a run uses the old one
 echo "== done: $DEPS/bin/pawn_orbslam3, vocabulary $ORB/Vocabulary/ORBvoc.txt"

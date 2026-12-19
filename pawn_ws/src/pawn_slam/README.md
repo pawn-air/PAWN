@@ -18,12 +18,20 @@ pawn_slam/
     track.py         run a tracker on a recording / synthetic sequence, compare with a reference
     evaluate.py      every tracker on every sequence: comparison table (report.md, results.csv)
     fuse.py          tracker poses + telemetry -> metric, gravity-aligned trajectory
+    merge.py         several runs (drones or flights) -> one metric map
+    densify.py       dense coloured point cloud of a run
     export_bag.py    a tracking run as a ROS 2 bag (MCAP), aligned to the reference, for RViz2 / Rerun
   ros/               needs a sourced ROS 2 (the rest of the package does not)
     msgs.py          numpy / Pose <-> ROS messages (pose, path, TF, image, camera_info, point cloud)
     bag.py           write / read MCAP bags without a running ROS graph
   fusion/
-    metric.py        causal EKF (position, ln scale) + gravity from the attitude, video/telemetry time offset
+    metric.py        places every SLAM map in the metric world (scale, tilt, height), video/telemetry time offset
+  mapping/
+    submaps.py       all maps of one drone in its world
+    registration.py  where one drone's world is in another's, from places both saw
+    global_map.py    the drones' maps joined into one
+    cloud.py         voxel grid, isolated points, PLY files
+    dense.py         plane sweep stereo: depth images from known poses
   tracking/
     base.py          Tracker interface: TrackState, TrackResult (T_map_cam, map_id, inliers), run, segments
     reference_vo.py  OpenCV keyframe VO (no bundle adjustment): pipeline test and sanity baseline
@@ -34,16 +42,18 @@ pawn_slam/
   live/              live system without ROS
     gcs_client.py    read-only listener on a running PAWN GCS (WebSocket), never sends anything
     pipeline.py      tracker + fusion, image by image
-  nodes/             ROS 2 nodes: gcs_bridge, session_player, slam_node
+  nodes/             ROS 2 nodes: gcs_bridge, session_player, slam_node, global_map_node
   tools/
     calibrate_camera.py  checkerboard video (GCS recording) -> ROS camera_info YAML
 config/
   tello1_camera_info.yaml  Tello 1 intrinsics (9x6 board, 25 mm squares, k3 fixed at 0)
   tello1_mount.yaml        Tello 1 camera tilt (11.6 deg down) and offset (37 mm forward), measured
+  sim_*.yaml               the same for the GCS simulator's drones
 rviz/
   offline_slam.rviz  RViz2 view of a live run or a `track --bag` replay
+  two_drones.rviz    the global map with tello1 and tello2
 launch/
-  live_slam.launch.py  bridge or player + slam_node + RViz
+  live_slam.launch.py  bridge or player + slam_node for each drone, global_map_node, RViz
 backends/orbslam3/   pawn_orbslam3 driver (C++, links ORB-SLAM3: GPLv3) + the ORB-SLAM3 patch it needs
 scripts/
   build_orbslam3.sh  builds Pangolin 0.6, ORB-SLAM3 and the driver into ~/pawn_deps (no sudo)
@@ -96,7 +106,8 @@ python3 -m pawn_slam.offline.telemetry_track ../pawn_gcs/recordings/<session> --
 The Tello's `vgx`/`vgy`/`vgz` are **not** body-frame: x points along the heading where the Tello's yaw reads 0,
 y to its right, z down, in dm/s (checked against the sticks sent and the height rate). The track integrates them
 in a gravity-aligned FLU frame whose x is the heading at the start, with z from the height `h`. On the two
-3 m tape flights the first forward leg came out 2.99 m and 2.96 m.
+tape flights the first forward leg came out 2.99 m and 2.96 m; it really was about 3.25 m and 3.13 m (see "Metric
+trajectory"): the optical-flow velocity can be ~10 % off for seconds.
 
 ## Tracking
 
@@ -153,12 +164,57 @@ python3 -m pawn_slam.offline.fuse ../pawn_gcs/recordings/<session> --flight 1 -o
 python3 -m pawn_slam.offline.fuse synthetic:square -o /tmp/fused         # against exact ground truth
 ```
 
-Gives `T_world_base` in metres with z up: gravity from the attitude, scale from velocity and height, dead reckoning
-on the telemetry while SLAM has no pose. Method and noise model: top of `fusion/metric.py`. It is causal except for
-the video/telemetry time offset, which is estimated from the whole run. Horizontal position drifts, like any
-odometry. Results with ORB-SLAM3's online poses: synthetic 2.8 cm (forward_back) and 7.1 cm (square) RMS without
-alignment, telemetry alone 5.0 and 8.1 cm; the tape-measured 3 m legs come out as 2.99 m and 2.86 m, telemetry
-alone 2.99 and 2.96 m.
+Gives `T_world_base` in metres with z up. Each SLAM map is placed in the world as a whole; its scale, level and height
+are fitted to the velocity and the time-of-flight height, and the position is dead reckoned while SLAM has no pose.
+Method and error model: top of `fusion/metric.py`. It is causal except for the video/telemetry time offset, which is
+estimated from the whole run. Horizontal position drifts, like any odometry.
+
+**Accuracy** (2026-12-19). Synthetic, RMS without alignment: 2.2 cm (forward_back) and 6.7 cm (square); telemetry alone
+5.0 and 8.1 cm. The two real flights were checked against the tape measure on the floor: its end, 3.00 m from the
+takeoff point, was triangulated in each map from the images. The scale is 1-3 % too small on the first flight and 7-8 %
+too large on the second (the method before this one: -4 % and +12 %). The reference itself is good to about 3 %: the
+takeoff point was not measured. The pilot flew past the tape end, so the first legs were about 3.25 m and 3.13 m, not
+3 m; that telemetry alone says 2.99 m is a coincidence of two errors. In the first seconds of a map the scale can be
+off by 10-15 %; it settles when the drone climbs or descends.
+
+## Global map, several drones
+
+```bash
+python3 -m pawn_slam.offline.merge <session>#1 <other session>#1 -o /tmp/merged      # recordings; #N = flight N
+python3 -m pawn_slam.offline.merge synthetic:forward_back synthetic:forward_back@0.5,1.2,-20 -o /tmp/merged
+```
+
+Every drone maps on its own, in its own world. Where one drone's keyframe shows something another one has mapped, the
+two worlds are aligned (position, yaw, scale); takeoff places and times do not matter. A drone that shares no view with
+the others is left out, not guessed. Drones facing opposite ways do not recognise the same place (ORB features). Method:
+`mapping/registration.py`. Writes `merged.ply` (MeshLab, CloudCompare), `merged.png` and the trajectories.
+
+Checked 2026-12-19: synthetic pair aligned within 1.6 cm and 0.1 deg of the truth. The two real flights, taken as two
+drones: 224 of 224 matched keyframes agree within 3 cm, and the scale ratio agrees with the tape (0.87 in map units,
+both ways). No flight with two drones in the air yet.
+
+Live, `global_map_node` does the same and publishes:
+
+| topic | type | |
+|---|---|---|
+| `/global_map/pointcloud` | PointCloud2, latched | x, y, z in `world` (m), `drone` = index of the drone; 5 cm voxels |
+| `/global_map/status` | String (JSON), latched | points; per drone: placed or not, where, on how many matches |
+| `/tf_static` | | `world` -> `<drone>/world` for every placed drone (only with several drones) |
+| `/global_map/save` | std_srvs/Trigger | writes a PLY into `output` (default `~/pawn_maps`) |
+
+The global frame is the world of the first drone in the list. TF cannot hold a scale, so a drone's axes can be a few
+percent off against the cloud far from where it was matched.
+
+## Dense map (offline, optional)
+
+```bash
+python3 -m pawn_slam.offline.densify ../pawn_gcs/recordings/<session> --flight 1 -o /tmp/dense
+```
+
+Plane sweep stereo on the SLAM poses (`mapping/dense.py`, no extra packages): a coloured cloud `dense.ply`, about half
+a minute after tracking. On the real flights it gives depth for 12-13 % of the pixels: edges and textured surfaces.
+Blank walls and the shiny floor stay empty, and the floor's reflections appear as points below z = 0. Against the SLAM
+points the median depth error is 0.8 %, with 6 % outliers (> 10 %).
 
 ## Live SLAM
 
@@ -167,6 +223,8 @@ cd pawn_ws && colcon build --packages-select pawn_slam && source install/setup.b
 ros2 launch pawn_slam live_slam.launch.py                                   # GCS running (./start.sh), Connect pressed
 ros2 launch pawn_slam live_slam.launch.py session:=<recording folder> flight:=1             # no drone needed
 ros2 launch pawn_slam live_slam.launch.py drone:=sim1                       # GCS started with ./start.sh --sim
+ros2 launch pawn_slam live_slam.launch.py drone:=tello1,tello2              # two drones, one global map
+ros2 launch pawn_slam live_slam.launch.py drone:=tello1,tello2 session:=<folder>,<folder> flight:=1,1
 ```
 
 `gcs_bridge` listens to the GCS's WebSockets and republishes `/tello1/camera/image_raw/compressed` and
@@ -177,9 +235,22 @@ dead reckoned). Start it while the drone stands on the ground: `world` x is its 
 `time_offset` parameter (telemetry minus image time, default 0.03 s, the mean of two flights) replaces the offline
 estimate.
 
-Checked 2026-12-19: the GCS simulator's `forward 200` measured 2.02 m; the recorded 3 m leg of
-3_meter_back_and_forthv2 2.99-3.00 m; image to pose ~90 ms (most of it waiting for the next telemetry packet).
-Not flown live yet. ORB-SLAM3 is multi-threaded, so runs differ by a few cm.
+Checked 2026-12-19: image to pose ~90 ms (most of it waiting for the next telemetry packet), no images dropped, also with
+both recordings played at once as tello1 and tello2 (tello2 was placed about 10 s after the start). Not flown
+live yet.
+
+Each drone uses `config/<drone>_camera_info.yaml` and `config/<drone>_mount.yaml`; without them `slam_node` warns and takes
+tello1's, and distances can be wrong. A second Tello needs its own calibration.
+
+SLAM can report a good track and be wrong. If the telemetry moved clearly over the last 2 s and SLAM did not follow,
+`slam_node` warns and the position goes on with the telemetry until the map fits again. On the two recorded flights this
+never triggered (at most 70 % of the limit).
+
+The GCS simulator (`--sim`) tests the connection, not SLAM: its picture has new random noise in every frame, and
+ORB-SLAM3 never starts on it, so the position there is telemetry alone (`"source": "telemetry"` in the status). With the
+noise switched off for a test SLAM started, but was off by 0.25 m RMS (0.8 m with the text the simulator writes into the
+picture). ORB-SLAM3 is multi-threaded, so runs
+differ by a few cm.
 
 ## Viewing a run (RViz2, Rerun)
 

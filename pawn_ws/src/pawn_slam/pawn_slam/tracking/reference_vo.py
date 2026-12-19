@@ -33,7 +33,7 @@ import numpy as np
 
 from ..common.camera_model import PinholeCamera
 from ..common.transforms import Pose
-from .base import Tracker, TrackResult, TrackState
+from .base import Features, Landmarks, Tracker, TrackResult, TrackState
 
 _POPCOUNT = np.array([bin(i).count("1") for i in range(256)], np.uint8)
 
@@ -140,20 +140,25 @@ class ReferenceVO(Tracker):
         self._ref: _Frame | None = None
         self._kfs: deque[_Frame] = deque(maxlen=self.n_keyframes)
         self._T_cw: Pose | None = None
+        self._last = _Frame(np.empty((0, 2)), np.empty((0, 2)), np.empty((0, 32), np.uint8), np.empty(0, int))
         self._T_cw_prev: Pose | None = None
         self._kf_inliers = 0
         self._fails = 0
         self._scene_depth = 1.0
         self._points = np.empty((0, 3))
         self._pdes = np.empty((0, 32), np.uint8)
+        self._pobs = np.empty(0, int)               # images that tracked the point (there are few keyframes)
 
-    def map_points(self) -> np.ndarray:
-        return self._points.copy()
+    def landmarks(self) -> tuple[Landmarks, None]:
+        return Landmarks(self._points.copy(), self._pdes.copy(), self._pobs.copy()), None
+
+    def features(self) -> Features:
+        return Features(self._last.xn, self._last.des)
 
     def track(self, t: float, image: np.ndarray) -> TrackResult:
         if self.state is TrackState.LOST:
             self.reset()
-        f = self._features(image)
+        f = self._last = self._features(image)
         if self.state is TrackState.INITIALIZING:
             if self._ref is None or len(f.des) < self.min_init_points:
                 self._ref = f
@@ -182,6 +187,10 @@ class ReferenceVO(Tracker):
         if new_kf:
             self._make_keyframe(f, T_cw, n_inl)
         return TrackResult(t, TrackState.OK, T_cw.inverse(), self.map_id, new_kf, n_inl, f.pix[inl])
+
+    def finish(self, results: list[TrackResult]) -> tuple[list[TrackResult], dict[int, Landmarks]]:
+        """Poses unchanged. Only the last map's points: earlier maps are forgotten when they are lost."""
+        return results, {self.map_id: self.landmarks()[0]} if len(self._points) else {}
 
     # ---------------------------------------------------------------- features
     def _features(self, image: np.ndarray) -> _Frame:
@@ -262,6 +271,7 @@ class ReferenceVO(Tracker):
         ids = np.arange(good.sum())
         self._points = X[good]
         self._pdes = f.des[m[inl][good][:, 1]].copy()
+        self._pobs = np.full(len(ids), 2)
         ref.mp[:] = -1
         f.mp[:] = -1
         ref.mp[m[inl][good][:, 0]] = ids
@@ -324,6 +334,7 @@ class ReferenceVO(Tracker):
             return None
         T_cw, inl = res
         f.mp[pairs[inl, 1]] = pairs[inl, 0]
+        self._pobs[pairs[inl, 0]] += 1
         self._pdes[pairs[inl, 0]] = f.des[pairs[inl, 1]]      # keep the newest appearance of each point
         return T_cw, len(inl)
 
@@ -340,6 +351,7 @@ class ReferenceVO(Tracker):
             ids = len(self._points) + np.arange(good.sum())
             self._points = np.vstack([self._points, X[good]])
             self._pdes = np.vstack([self._pdes, f.des[b[good]]])
+            self._pobs = np.append(self._pobs, np.full(len(ids), 2))
             kf.mp[a[good]] = ids
             f.mp[b[good]] = ids
         self._kfs.append(f)

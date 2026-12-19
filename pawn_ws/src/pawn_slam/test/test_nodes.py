@@ -3,13 +3,14 @@ import json
 import time
 
 import cv2
+import numpy as np
 import pytest
 
 rclpy = pytest.importorskip("rclpy")
 from geometry_msgs.msg import PoseStamped  # noqa: E402
 from rclpy.executors import SingleThreadedExecutor  # noqa: E402
 from rclpy.parameter import Parameter  # noqa: E402
-from sensor_msgs.msg import CompressedImage  # noqa: E402
+from sensor_msgs.msg import CompressedImage, PointCloud2  # noqa: E402
 from std_msgs.msg import String  # noqa: E402
 
 from pawn_slam.common.camera_model import PinholeCamera  # noqa: E402
@@ -73,9 +74,11 @@ def test_slam_node_publishes_metric_poses(ros, tmp_path):
     node = SlamNode(parameter_overrides=[Parameter(k, value=v) for k, v in dict(
         tracker="reference", camera=str(tmp_path / "cam.yaml"), workdir=str(tmp_path), time_offset=0.0).items()])
     probe = rclpy.create_node("probe")
-    poses, status = [], []
+    poses, status, landmarks, keyframes = [], [], [], []
     probe.create_subscription(PoseStamped, "/tello1/slam/pose", poses.append, 200)
     probe.create_subscription(String, "/tello1/slam/status", lambda m: status.append(json.loads(m.data)), 200)
+    probe.create_subscription(PointCloud2, "/tello1/slam/landmarks", landmarks.append, 200)
+    probe.create_subscription(PointCloud2, "/tello1/slam/keyframe", keyframes.append, 200)
     pub_i = probe.create_publisher(CompressedImage, image_topic("tello1"), 5)
     pub_t = probe.create_publisher(String, telemetry_topic("tello1"), 50)
     ros.add_node(probe)
@@ -96,7 +99,67 @@ def test_slam_node_publishes_metric_poses(ros, tmp_path):
         node.destroy_node()
         probe.destroy_node()
     assert status[-1]["state"] == "ok" and status[-1]["source"] == "slam" and status[-1]["scale"] > 0
+    # the floor and the walls of the room are where they are: the landmarks are metric and level
+    xyz, des = msgs.from_descriptor_cloud(landmarks[-1])
+    assert len(xyz) > 100 and des.shape == (len(xyz), 32) and landmarks[-1].header.frame_id == "world"
+    r = seq.room
+    gap = abs(xyz[:, :, None] - [[r.lo[i], r.hi[i]] for i in range(3)]).min(axis=(1, 2))
+    assert np.median(gap) < 0.15 and len(msgs.from_descriptor_cloud(keyframes[-1])[0]) > 300
     last, truth = poses[-1], dict(seq.trajectory)
     t = msgs.to_sec(last.header.stamp)
     gt = truth[min(truth, key=lambda x: abs(x - t))].t
     assert gt[0] > 2.9 and abs(last.pose.position.x - gt[0]) < 0.3 and abs(last.pose.position.z - gt[2]) < 0.15
+
+
+def test_global_map_node_connects_two_drones(ros, tmp_path):
+    from sensor_msgs.msg import PointCloud2
+    from std_srvs.srv import Trigger
+    from tf2_msgs.msg import TFMessage
+    from rclpy.qos import DurabilityPolicy, QoSProfile
+    from pawn_slam.common.transforms import Pose
+    from pawn_slam.mapping.cloud import read_ply
+    from pawn_slam.nodes.global_map_node import GlobalMapNode
+    from test_mapping import World, start
+
+    w, S = World(), {"tello1": start(0, 0, 0), "tello2": start(0.5, -1.0, 40)}
+    node = GlobalMapNode(parameter_overrides=[Parameter("drones", value=list(S)), Parameter("output", value=str(tmp_path))])
+    probe = rclpy.create_node("probe")
+    latched = QoSProfile(depth=5, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    clouds, tf, status = [], [], []
+    probe.create_subscription(PointCloud2, "/global_map/pointcloud", clouds.append, latched)
+    probe.create_subscription(TFMessage, "/tf_static", tf.append, latched)
+    probe.create_subscription(String, "/global_map/status", lambda m: status.append(json.loads(m.data)), latched)
+    pubs = {(d, k): probe.create_publisher(t, f"/{d}/slam/{k}", 10) for d in S for k, t in (
+        ("landmarks", PointCloud2), ("keyframe", PointCloud2), ("keyframe_pose", PoseStamped))}
+    save = probe.create_client(Trigger, "/global_map/save")
+    ros.add_node(probe)
+    ros.add_node(node)
+    try:
+        spin_until(ros, lambda: all(p.get_subscription_count() for p in pubs.values()) and save.service_is_ready())
+        for d, st in S.items():
+            lm = w.landmarks(st)
+            pubs[d, "landmarks"].publish(msgs.descriptor_cloud(1.0, f"{d}/world", lm.xyz, lm.des))
+        spin_until(ros, lambda: status and status[-1]["points"] > 0)
+        assert status[-1]["drones"]["tello1"]["placed"] and not status[-1]["drones"]["tello2"]["placed"]
+        for k in range(4):
+            f, T = w.keyframe(S["tello2"], Pose(np.eye(3), [0.3 * k, 0, 1.0]))
+            a = msgs.descriptor_cloud(2.0 + k, "c", np.column_stack([f.xn, np.ones(len(f))]), f.des)
+            b = msgs.pose_stamped(2.0 + k, "tello2/world", T)
+            for name, m in ((("keyframe", a), ("keyframe_pose", b)) if k % 2 else (("keyframe_pose", b), ("keyframe", a))):
+                pubs["tello2", name].publish(m)
+        spin_until(ros, lambda: status[-1]["drones"]["tello2"]["placed"])
+        spin_until(ros, lambda: tf and any(x.child_frame_id == "tello2/world" for x in tf[-1].transforms))
+        t = next(x for x in tf[-1].transforms if x.child_frame_id == "tello2/world")
+        assert t.header.frame_id == "world"
+        got = msgs.from_pose_msg(msgs.pose_msg(Pose.from_quat(
+            [t.transform.translation.x, t.transform.translation.y, t.transform.translation.z],
+            [t.transform.rotation.x, t.transform.rotation.y, t.transform.rotation.z, t.transform.rotation.w])))
+        assert np.linalg.norm(got.t - S["tello2"].t) < 0.06 and np.allclose(got.R, S["tello2"].R, atol=0.02)
+        answer = save.call_async(Trigger.Request())
+        spin_until(ros, answer.done)
+        assert answer.result().success, answer.result().message
+        n = len(read_ply(next(tmp_path.glob("*.ply")))[0])
+        assert n == status[-1]["points"] > 500 and clouds[-1].width == n
+    finally:
+        node.destroy_node()
+        probe.destroy_node()

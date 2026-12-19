@@ -3,11 +3,15 @@
     ros2 run pawn_slam slam_node --ros-args -p drone:=tello1
 
 Tracker (ORB-SLAM3 by default) + telemetry fusion (live/pipeline.py). Only computes and publishes; it commands
-nothing. Publishes, in frame ``world`` (metres, z up; x = the drone's heading when its telemetry first arrived):
+nothing. Publishes, in frame ``world`` (metres, z up; x = the drone's heading when its telemetry first arrived; with
+several drones each has its own, parameter ``world`` = ns/world, and global_map_node connects them):
 
     /tf                     world -> ns/base_link -> ns/camera_optical_frame (mount)
     /ns/slam/pose, path     PoseStamped, Path    base_link
     /ns/slam/map_points     PointCloud2          the current map, at each keyframe once its scale is known
+    /ns/slam/landmarks      PointCloud2          all maps so far, well observed points with descriptors (1 Hz)
+    /ns/slam/keyframe, keyframe_pose             a keyframe's keypoints (x/z, y/z, 1 and descriptors) and its
+                                                 camera pose in world, same stamp: for global_map_node
     /ns/slam/debug_image, camera_info            half-size image with keypoints and state
     /ns/slam/status         String (JSON)        t, state, map_id, source ("slam"/"telemetry"/"none"), scale, ...
 
@@ -35,17 +39,19 @@ from sensor_msgs.msg import CameraInfo, CompressedImage, Image, PointCloud2
 from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
 
+from ..common.align import Sim3
 from ..common.camera_model import PinholeCamera
 from ..common.transforms import mount_from_yaml
 from ..live.pipeline import LiveOutput, LiveSlam
-from ..offline.track import config_path, debug_image, make_tracker
+from ..mapping.registration import MIN_OBS
+from ..offline.track import debug_image, drone_config, make_tracker
 from ..ros import msgs
 from .common import image_topic, telemetry_topic
 
-WORLD = "world"
 IMAGE_SCALE = 0.5
 PATH_STEP = 0.02            # m between stored path poses
 PATH_PERIOD = 0.2           # s between path messages
+LANDMARK_PERIOD = 1.0       # s between landmark messages
 
 
 class SlamNode(Node):
@@ -56,10 +62,19 @@ class SlamNode(Node):
             return self.declare_parameter(name, default).value
 
         self.ns = ns = param("drone", "tello1")
+        self.world = param("world", "world")
         self.fps = float(param("fps", 15.0))                # images above this rate are skipped
-        camera = param("camera", "") or config_path("tello1_camera_info.yaml")
-        mount = param("mount", "") or config_path("tello1_mount.yaml")
+        files = []
+        for name, kind in (("camera", "camera_info"), ("mount", "mount")):
+            path = param(name, "")
+            if not path:
+                path, own = drone_config(ns, kind)
+                if not own:
+                    self.get_logger().warning(f"no config/{ns}_{kind}.yaml: using tello1's, distances can be wrong")
+            files.append(path)
+        camera, mount = files
         self.cam, self.mount = PinholeCamera.from_yaml(camera), mount_from_yaml(mount)
+        self._cam_base = self.mount.inverse()
         self._small = msgs.scaled_camera(self.cam, IMAGE_SCALE)
         workdir = FilePath(param("workdir", "") or tempfile.mkdtemp(prefix="pawn_slam_"))
         tracker = param("tracker", "orbslam3")
@@ -67,7 +82,8 @@ class SlamNode(Node):
 
         self.base, self.cam_frame = f"{ns}/base_link", f"{ns}/camera_optical_frame"
         self._pub = {k: self.create_publisher(t, f"/{ns}/slam/{k}", 5) for k, t in (
-            ("pose", PoseStamped), ("path", Path), ("map_points", PointCloud2), ("debug_image", Image),
+            ("pose", PoseStamped), ("path", Path), ("map_points", PointCloud2), ("landmarks", PointCloud2),
+            ("keyframe", PointCloud2), ("keyframe_pose", PoseStamped), ("debug_image", Image),
             ("camera_info", CameraInfo), ("status", String))}
         self._tf = self.create_publisher(TFMessage, "/tf", 50)
 
@@ -75,8 +91,10 @@ class SlamNode(Node):
         self._telemetry: deque[tuple[float, dict]] = deque(maxlen=500)
         self._image: tuple[float, bytes] | None = None
         self._stop = False
-        self._path: deque = deque(maxlen=5000)
-        self._path_sent = 0.0
+        self._path: deque = deque(maxlen=5000)      # [t, T_world_base, map id, T_map_cam]
+        self._path_placed = None                    # (map id, scale) the stored poses of the current map have
+        self._path_sent = self._landmarks_sent = 0.0
+        self._new_landmarks = False
         self._count = {"images": 0, "skipped": 0, "outputs": 0}
         self._newest = self._due = -math.inf
         self._last: LiveOutput | None = None
@@ -123,6 +141,7 @@ class SlamNode(Node):
 
     # -------------------------------------------------------------------- worker
     def _work(self) -> None:
+        rejected = 0
         while True:
             with self._cond:
                 self._cond.wait_for(lambda: self._stop or self._telemetry or self._image, timeout=0.2)
@@ -144,8 +163,11 @@ class SlamNode(Node):
                             "ignored", throttle_duration_sec=5.0)
                     else:
                         self.live.add_image(image[0], img)
-                for out in self.live.poll():
-                    self._publish(out)
+                outputs = self.live.poll()
+                if len(self.live.fusion.rejected) > rejected:
+                    rejected = len(self.live.fusion.rejected)
+                    self.get_logger().warning("SLAM did not follow the motion the telemetry measured: position from "
+                                              "telemetry until the map fits again")
             except Exception as e:                  # e.g. the ORB-SLAM3 process died: a new map, same position
                 if self._stop or not rclpy.ok():
                     return
@@ -156,22 +178,44 @@ class SlamNode(Node):
                 except Exception as e2:
                     self.get_logger().fatal(f"tracker restart failed, no more SLAM: {e2}")
                     return
+                continue
+            for out in outputs:
+                try:
+                    self._publish(out)
+                except Exception as e:              # a message problem must not cost the map
+                    if self._stop or not rclpy.ok():
+                        return
+                    self.get_logger().error(f"publishing: {type(e).__name__}: {e}", throttle_duration_sec=5.0)
 
     def _publish(self, o: LiveOutput) -> None:
         r, f, t = o.result, o.fused, o.result.t
         self._last = o
         self._count["outputs"] += 1
         if f.T_world_base is not None:
-            self._tf.publish(msgs.tf_message([msgs.transform(t, WORLD, self.base, f.T_world_base),
+            self._tf.publish(msgs.tf_message([msgs.transform(t, self.world, self.base, f.T_world_base),
                                               msgs.transform(t, self.base, self.cam_frame, self.mount)]))
-            self._pub["pose"].publish(msgs.pose_stamped(t, WORLD, f.T_world_base))
+            self._pub["pose"].publish(msgs.pose_stamped(t, self.world, f.T_world_base))
             if not self._path or np.linalg.norm(f.T_world_base.t - self._path[-1][1].t) >= PATH_STEP:
-                self._path.append((t, f.T_world_base))
+                self._path.append([t, f.T_world_base, r.map_id if f.source == "slam" else None, r.T_map_cam])
+            if o.map_to_world is not None:
+                self._replace_path(r.map_id, o.map_to_world)
             if time.monotonic() - self._path_sent >= PATH_PERIOD:
                 self._path_sent = time.monotonic()
-                self._pub["path"].publish(msgs.path(t, WORLD, *zip(*self._path)))
-        if o.map_points is not None and o.map_to_world is not None:
-            self._pub["map_points"].publish(msgs.pointcloud_xyz(t, WORLD, o.map_to_world.points(o.map_points)))
+                self._pub["path"].publish(
+                    msgs.path(t, self.world, [x[0] for x in self._path], [x[1] for x in self._path]))
+        if o.landmarks is not None and o.map_to_world is not None:
+            self._pub["map_points"].publish(
+                msgs.pointcloud_xyz(t, self.world, o.map_to_world.points(o.landmarks.xyz)))
+            self._pub["keyframe_pose"].publish(
+                msgs.pose_stamped(t, self.world, o.map_to_world.pose(r.T_map_cam)))
+            rays = np.column_stack([o.features.xn, np.ones(len(o.features))])
+            self._pub["keyframe"].publish(msgs.descriptor_cloud(t, self.cam_frame, rays, o.features.des))
+            self._new_landmarks = True
+        if self._new_landmarks and time.monotonic() - self._landmarks_sent >= LANDMARK_PERIOD:
+            self._landmarks_sent, self._new_landmarks = time.monotonic(), False
+            lm = self.live.drone_map.landmarks()
+            ok = lm.n_obs >= MIN_OBS
+            self._pub["landmarks"].publish(msgs.descriptor_cloud(t, self.world, lm.xyz[ok], lm.des[ok]))
         self._pub["debug_image"].publish(msgs.image(t, self.cam_frame, debug_image(o.image, r, IMAGE_SCALE)))
         self._pub["camera_info"].publish(msgs.camera_info(t, self.cam_frame, self._small))
 
@@ -180,6 +224,16 @@ class SlamNode(Node):
         self._pub["status"].publish(String(data=json.dumps({
             "t": t, "state": r.state.value, "map_id": r.map_id, "inliers": r.n_inliers, "source": f.source,
             "scale": num(f.scale), "scale_sigma": num(f.scale_sigma)})))
+
+    def _replace_path(self, map_id: int, placed: Sim3) -> None:
+        """When the current map got a better scale (by 1 % or more), its part of the drawn path follows."""
+        if self._path_placed is not None and self._path_placed[0] == map_id:
+            if abs(placed.s / self._path_placed[1] - 1) < 0.01:
+                return
+            for x in self._path:
+                if x[2] == map_id:
+                    x[1] = placed.pose(x[3]) @ self._cam_base
+        self._path_placed = (map_id, placed.s)
 
     def _report(self) -> None:
         c, o = self._count, self._last

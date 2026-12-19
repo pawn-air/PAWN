@@ -138,3 +138,15 @@ def test_track_cli_writes_bag(tmp_path):
     img = next(m for topic, m, _ in read_bag(out / "bag", topics=["/tello1/slam/debug_image"]))
     assert (img.width, img.height, img.encoding) == (480, 360, "bgr8")
     assert (out / "track.png").exists() and (out / "map0.tum").exists()
+
+
+def test_descriptor_cloud_round_trip():
+    rng = np.random.default_rng(0)
+    xyz, des = rng.normal(size=(40, 3)), rng.integers(0, 256, (40, 32), np.uint8)
+    for a in (xyz, np.asfortranarray(xyz), xyz[:0]):            # rotated points come in Fortran order
+        m = msgs.descriptor_cloud(1.5, "world", a, des[:len(a)])
+        p, d = msgs.from_descriptor_cloud(m)
+        assert np.allclose(p, a, atol=1e-6) and np.array_equal(d, des[:len(a)])
+        assert m.width == len(a) and len(m.data) == 44 * len(a)
+    v = msgs.pointcloud_xyzv(1.5, "world", np.asfortranarray(xyz), np.arange(40), "drone")
+    assert np.allclose(msgs.pointcloud_to_xyz(v), xyz, atol=1e-6) and v.fields[3].name == "drone"

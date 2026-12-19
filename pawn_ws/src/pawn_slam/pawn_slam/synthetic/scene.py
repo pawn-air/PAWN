@@ -151,18 +151,29 @@ def square(fps: float = 15.0) -> list[tuple[float, Pose]]:
 TRAJECTORIES = {"forward_back": forward_back, "square": square}
 
 
+def parse_sequence(spec: str) -> tuple[str, Pose]:
+    """``kind`` or ``kind@x,y,yaw_deg`` (where in the room the drone takes off) -> kind, T_room_start."""
+    kind, _, at = spec.partition("@")
+    x, y, yaw = (float(v) for v in at.split(",")) if at else (0.0, 0.0, 0.0)
+    if kind not in TRAJECTORIES:
+        raise ValueError(f"unknown synthetic sequence {kind!r}, one of {sorted(TRAJECTORIES)}")
+    return kind, Pose(rot_from_rpy(0, 0, math.radians(yaw)), [x, y, 0.0])
+
+
 @dataclass
 class SyntheticSequence:
     room: Room
     cam: PinholeCamera
     T_base_cam: Pose
-    trajectory: list            # [(t, T_world_base)]
+    trajectory: list            # [(t, T_world_base)], world: where this drone took off
+    T_room_world: Pose = field(default_factory=Pose.identity)
 
     @classmethod
     def make(cls, cam: PinholeCamera, kind: str = "forward_back", fps: float = 15.0, room: Room | None = None,
              T_base_cam: Pose | None = None) -> SyntheticSequence:
+        name, start = parse_sequence(kind)
         return cls(room or Room(), cam, T_base_cam or base_to_optical(11.6, (0.037, 0.0, 0.0)),
-                   TRAJECTORIES[kind](fps))
+                   TRAJECTORIES[name](fps), start)
 
     def __len__(self) -> int:
         return len(self.trajectory)
@@ -173,4 +184,4 @@ class SyntheticSequence:
     def frames(self):
         """(t, gray image) in order."""
         for i, (t, _) in enumerate(self.trajectory):
-            yield t, self.room.render(self.cam, self.T_world_cam(i))[0]
+            yield t, self.room.render(self.cam, self.T_room_world @ self.T_world_cam(i))[0]

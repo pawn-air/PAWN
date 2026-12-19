@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from pawn_slam.common.transforms import base_to_optical
-from pawn_slam.live.pipeline import FIELDS, LiveSlam
+from pawn_slam.live.pipeline import FIELDS, OPTIONAL, LiveSlam
 from pawn_slam.offline.fuse import TelemetrySampler, fuse
 from pawn_slam.synthetic.scene import forward_back
 from pawn_slam.synthetic.telemetry import simulate_telemetry
@@ -48,7 +48,7 @@ def play(live, tel, frames, drop=lambda t: False):
         if kind:
             live.add_image(t, np.zeros((4, 4), np.uint8))
         else:
-            assert live.add_telemetry(t, {k: tel[k][i] for k in FIELDS})
+            assert live.add_telemetry(t, {k: tel[k][i] for k in (*FIELDS, OPTIONAL)})
         out += live.poll()
     return out
 

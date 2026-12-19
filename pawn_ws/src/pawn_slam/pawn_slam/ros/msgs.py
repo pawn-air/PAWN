@@ -111,6 +111,34 @@ def pointcloud_xyz(t: float, frame: str, pts: np.ndarray) -> PointCloud2:
                        point_step=12, row_step=12 * len(pts), data=pts.tobytes(), is_dense=True)
 
 
+_DES_FIELDS = [PointField(name=f"d{k}", offset=12 + 4 * k, datatype=PointField.UINT32, count=1) for k in range(8)]
+
+
+def descriptor_cloud(t: float, frame: str, xyz: np.ndarray, des: np.ndarray) -> PointCloud2:
+    """Points with their ORB descriptors (32 bytes, as the uint32 fields d0..d7)."""
+    data = np.empty(len(xyz), [("xyz", "<f4", 3), ("des", "u1", 32)])
+    data["xyz"], data["des"] = xyz, des
+    return PointCloud2(header=header(t, frame), height=1, width=len(xyz), fields=_XYZ_FIELDS + _DES_FIELDS,
+                       is_bigendian=False, point_step=44, row_step=44 * len(xyz), data=data.tobytes(), is_dense=True)
+
+
+def from_descriptor_cloud(m: PointCloud2) -> tuple[np.ndarray, np.ndarray]:
+    """(N, 3) points and (N, 32) descriptors of a :func:`descriptor_cloud`."""
+    if m.point_step != 44 or [f.name for f in m.fields] != ["x", "y", "z", *(f"d{k}" for k in range(8))]:
+        raise ValueError("not a cloud with ORB descriptors")
+    raw = np.frombuffer(bytes(m.data), np.uint8).reshape(-1, 44)
+    return pointcloud_to_xyz(m).astype(float), raw[:, 12:].copy()
+
+
+def pointcloud_xyzv(t: float, frame: str, pts: np.ndarray, value: np.ndarray, name: str) -> PointCloud2:
+    """x, y, z and one more float32 field."""
+    a = np.column_stack([np.asarray(pts, np.float32).reshape(-1, 3), np.asarray(value, np.float32)])
+    a = np.ascontiguousarray(a, np.float32)
+    fields = _XYZ_FIELDS + [PointField(name=name, offset=12, datatype=PointField.FLOAT32, count=1)]
+    return PointCloud2(header=header(t, frame), height=1, width=len(a), fields=fields, is_bigendian=False,
+                       point_step=16, row_step=16 * len(a), data=a.tobytes(), is_dense=True)
+
+
 def pointcloud_to_xyz(m: PointCloud2) -> np.ndarray:
     """x, y, z of a PointCloud2 whose first three fields are float32 x, y, z."""
     names = [f.name for f in m.fields[:3]]

@@ -7,7 +7,8 @@
 Writes into the output folder: ``map<k>.tum`` (camera poses in each map's own frame and scale), ``track.png``
 (each map Sim(3)-aligned to the reference: top view, x/y/z over time, inliers), ``frame.jpg`` (an image with
 the tracked keypoints), ``online.csv`` and ``final.csv`` (every image's state and pose, as the tracker returned it
-and after its final refinement). The reference is the ground truth for synthetic sequences and the telemetry track
+and after its final refinement), ``landmarks.npz`` and ``keyframes.npz`` (map points and keyframe
+features, for merging runs: merge.py). The reference is the ground truth for synthetic sequences and the telemetry track
 (camera position via the mount) for recordings: telemetry is a rough reference, not ground truth.
 
 With ``--bag`` it also writes ``bag/``, a ROS 2 bag (MCAP) of the aligned run for RViz2 / Rerun: see export_bag.py.
@@ -16,6 +17,7 @@ That needs a sourced ROS 2 environment; the rest does not.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -29,7 +31,7 @@ from ..common.metrics import RPE, local_scale, path_length, rpe
 from ..common.camera_model import PinholeCamera
 from ..common.trajectory_io import write_tum
 from ..common.transforms import Pose, mount_from_yaml
-from ..tracking.base import Tracker, TrackState, segments, write_results
+from ..tracking.base import Tracker, TrackState, segments, write_map, write_results
 from ..tracking.reference_vo import ReferenceVO
 
 TRACKERS = ("reference", "orbslam3")
@@ -51,6 +53,22 @@ def config_path(name: str) -> Path:
         return src
     from ament_index_python.packages import get_package_share_directory
     return Path(get_package_share_directory("pawn_slam")) / "config" / name
+
+
+def config_path_or_none(name: str) -> Path | None:
+    try:
+        path = config_path(name)
+    except (LookupError, ImportError):      # neither a source tree nor an installed package
+        return None
+    return path if path.exists() else None
+
+
+def drone_config(drone: str, kind: str) -> tuple[Path, bool]:
+    """``config/<drone>_<kind>.yaml`` (kind: camera_info or mount; sim1, sim2 ... share ``sim_``), and True. Without
+    that file: tello1's, and False. Another drone's calibration gives wrong distances, so the caller should say so."""
+    name = "sim" if re.fullmatch(r"sim\d*", drone) else drone
+    path = config_path_or_none(f"{name}_{kind}.yaml")
+    return (path, True) if path else (config_path(f"tello1_{kind}.yaml"), False)
 
 
 class _Source:
@@ -192,7 +210,7 @@ def track(a: argparse.Namespace) -> RunSummary:
     if a.bag:
         from .export_bag import Sim3, write_track_bag   # imports ROS 2: only when asked
     a.output.mkdir(parents=True, exist_ok=True)
-    results, snapshot, images, clouds = [], None, [], {}
+    results, snapshot, images, clouds, keyframes = [], None, [], {}, {}
     busy = 0.0
     with make_tracker(a.tracker, cam, 30.0 / a.step, a.output / a.tracker, realtime=not a.fast) as vo:
         for k, (t, img) in enumerate(src.frames):
@@ -202,6 +220,8 @@ def track(a: argparse.Namespace) -> RunSummary:
             results.append(r)
             if r.state is TrackState.OK and snapshot is None and k > 30:
                 snapshot = (img, r)
+            if r.keyframe:
+                keyframes[t] = vo.features()
             if a.bag:
                 images.append(cv2.imencode(".jpg", debug_image(img, r, a.bag_scale),
                                            [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes())
@@ -213,10 +233,11 @@ def track(a: argparse.Namespace) -> RunSummary:
     if not results:
         raise ValueError(f"{label}: no images")
     write_results(a.output / "final.csv", results)          # refined afterwards (the same for the reference VO)
+    write_map(a.output, final_points, keyframes)
     for mid, pts in final_points.items():      # the final map points at each map's last tracked image
         last = max((i for i, r in enumerate(results) if r.map_id == mid and r.state is TrackState.OK), default=None)
         if last is not None:
-            clouds[last] = pts
+            clouds[last] = pts.xyz
 
     states = [r.state for r in results]
     t0 = results[0].t

@@ -29,8 +29,11 @@ setup(
         "track = pawn_slam.offline.track:main",
         "evaluate = pawn_slam.offline.evaluate:main",
         "fuse = pawn_slam.offline.fuse:main",
+        "merge = pawn_slam.offline.merge:main",
+        "densify = pawn_slam.offline.densify:main",
         "gcs_bridge = pawn_slam.nodes.gcs_bridge:main",
         "session_player = pawn_slam.nodes.session_player:main",
         "slam_node = pawn_slam.nodes.slam_node:main",
+        "global_map_node = pawn_slam.nodes.global_map_node:main",
     ]},
 )

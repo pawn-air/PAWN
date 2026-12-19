@@ -26,7 +26,7 @@ import numpy as np
 
 from ..common.camera_model import PinholeCamera
 from ..common.transforms import Pose
-from .base import Tracker, TrackResult, TrackState
+from .base import Features, Landmarks, Tracker, TrackResult, TrackState
 
 DEPS = Path(os.environ.get("PAWN_DEPS", Path.home() / "pawn_deps"))
 DEFAULT_EXECUTABLE = DEPS / "bin" / "pawn_orbslam3"
@@ -75,6 +75,10 @@ Viewer.ViewpointY: -0.7
 Viewer.ViewpointZ: -1.8
 Viewer.ViewpointF: 500.0
 """
+
+
+def _descriptors(hexes: list[str]) -> np.ndarray:
+    return np.frombuffer(bytes.fromhex("".join(hexes)), np.uint8).reshape(-1, 32)
 
 
 def _pose(v) -> Pose | None:
@@ -187,13 +191,32 @@ class ORBSLAM3Tracker(Tracker):
             raise self._error(f"unexpected reply {p[:2]}")
         return np.array(p[2:], float).reshape(-1, 3)
 
+    def landmarks(self) -> tuple[Landmarks, list[int]]:
+        self._send(b"D")
+        d = self._readline().split()
+        if d[0] != "D":
+            raise self._error(f"unexpected reply {d[:2]}")
+        m = int(d[1])
+        alive = [self._map_offset + int(v) for v in d[2:2 + m]]
+        p = d[3 + m:]
+        return Landmarks(np.array([p[0::5], p[1::5], p[2::5]], float).T.reshape(-1, 3), _descriptors(p[4::5]),
+                         np.array(p[3::5], int)), alive
+
+    def features(self) -> Features:
+        self._send(b"E")
+        e = self._readline().split()
+        if e[0] != "E":
+            raise self._error(f"unexpected reply {e[:2]}")
+        uv = np.array([e[2::3], e[3::3]], float).T.reshape(-1, 2)          # undistorted already
+        return Features((uv - [self.cam.cx, self.cam.cy]) / [self.cam.fx, self.cam.fy], _descriptors(e[4::3]))
+
     def reset(self) -> None:
         """A fresh ORB-SLAM3 (new process): the next frame starts a new map."""
         self.close()
         self._map_offset += 1000
         self._start()
 
-    def finish(self, results: list[TrackResult]) -> tuple[list[TrackResult], dict[int, np.ndarray]]:
+    def finish(self, results: list[TrackResult]) -> tuple[list[TrackResult], dict[int, Landmarks]]:
         """Stops ORB-SLAM3 and replaces the online poses of OK results by its final ones (same time, map may be
         renumbered by a merge). An OK result without a final pose (its keyframe went to a discarded map) becomes
         LOST. Returns the results and the final points of every map. The tracker is closed afterwards."""
@@ -209,8 +232,9 @@ class ORBSLAM3Tracker(Tracker):
         self._proc.wait(timeout=30)
         self.close()
 
-        fr, pts = (np.loadtxt(p, ndmin=2) if p.stat().st_size else np.empty((0, n))        # empty: never had a map
-                   for p, n in ((out / "frames.txt", 9), (out / "points.txt", 4)))
+        frames = out / "frames.txt"
+        fr = np.loadtxt(frames, ndmin=2) if frames.stat().st_size else np.empty((0, 9))    # empty: never had a map
+        pts = [line.split() for line in (out / "points.txt").read_text("ascii").splitlines()]
         final_t = fr[:, 0] if len(fr) else np.empty(0)
         new = []
         for r in results:
@@ -224,6 +248,9 @@ class ORBSLAM3Tracker(Tracker):
                 new.append(replace(r, state=TrackState.LOST, T_map_cam=None))
             else:
                 new.append(replace(r, T_map_cam=_pose(fr[j, 2:9]), map_id=self._map_offset + int(fr[j, 1])))
-        points = {self._map_offset + int(m): pts[pts[:, 0] == m, 1:4] for m in np.unique(pts[:, 0])} if len(pts) \
-            else {}
+        by_map: dict[int, list] = {}
+        for p in pts:
+            by_map.setdefault(self._map_offset + int(p[0]), []).append(p)
+        points = {m: Landmarks(np.array([p[1:4] for p in ps], float), _descriptors([p[5] for p in ps]),
+                               np.array([p[4] for p in ps], int)) for m, ps in by_map.items()}
         return new, points

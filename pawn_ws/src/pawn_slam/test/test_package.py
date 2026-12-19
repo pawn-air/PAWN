@@ -23,3 +23,24 @@ def test_every_command_exists():
         module, func = c.split(" = ")[1].split(":")
         source = Path(importlib.util.find_spec(module).origin).read_text("utf-8")
         assert any(isinstance(n, ast.FunctionDef) and n.name == func for n in ast.parse(source).body), c
+
+
+def test_rviz_configs_show_the_topics():
+    import yaml
+    topics = {}
+    for name in ("offline_slam", "two_drones"):
+        d = yaml.safe_load((ROOT / "rviz" / f"{name}.rviz").read_text("utf-8"))["Visualization Manager"]
+        assert d["Global Options"]["Fixed Frame"] == "world"
+        topics[name] = {x["Topic"]["Value"] for x in d["Displays"] if "Topic" in x}
+        assert "/global_map/pointcloud" in topics[name]
+    assert {f"/{n}/slam/{t}" for n in ("tello1", "tello2") for t in ("path", "pose", "debug_image")} \
+        < topics["two_drones"]
+
+
+def test_each_drone_uses_its_own_calibration():
+    from pawn_slam.common.camera_model import PinholeCamera
+    from pawn_slam.offline.track import drone_config
+    for drone, fx, own in (("tello1", 920.8, True), ("sim2", 690.0, True), ("tello9", 920.8, False)):
+        path, found = drone_config(drone, "camera_info")
+        assert found is own and abs(PinholeCamera.from_yaml(path).fx - fx) < 0.1
+        assert drone_config(drone, "mount")[1] is own

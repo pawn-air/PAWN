@@ -42,7 +42,11 @@ def test_orbslam3_tracks_synthetic_room(tmp_path):
     seq = SyntheticSequence.make(CAM, "forward_back", fps=10.0, room=Room(px_per_m=80))
     with ORBSLAM3Tracker(CAM, 10.0, n_features=1000, realtime=False, workdir=tmp_path) as tr:
         online = [tr.track(t, img) for t, img in seq.frames()]
-        assert len(tr.map_points()) > 100
+        lm, alive = tr.landmarks()
+        assert len(lm) > 100 and lm.des.shape == (len(lm), 32) and lm.n_obs.min() >= 1
+        assert alive == [online[-1].map_id] and len(tr.map_points()) > 100
+        f = tr.features()
+        assert len(f) > 300 and f.des.shape == (len(f), 32) and np.abs(f.xn).max() < 0.6
         results, points = tr.finish(online)
 
     states = [r.state for r in results]

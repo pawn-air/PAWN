@@ -19,11 +19,12 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
+from ..common.align import Sim3
 from ..common.metrics import path_length
 from ..common.trajectory_io import write_tum
 from ..common.transforms import Pose, mount_from_yaml, tello_attitude_to_rot
@@ -35,6 +36,8 @@ from .track import TRACKERS, build_parser, config_path, track
 
 SIM_DELAY = 0.15            # s, telemetry delay simulated for synthetic sequences
 MAX_GAP = 0.5               # s, no interpolation across longer telemetry gaps
+MAX_TOF_CM = 500.0          # readings above are out of range, not distances
+SIGMA_TOF, SIGMA_H = 0.05, 0.10     # m: error of the time-of-flight distance (real flights: 1-5 cm) and of h
 
 
 class TelemetrySampler:
@@ -43,6 +46,9 @@ class TelemetrySampler:
     def __init__(self, tel: Telemetry, yaw0_deg: float, offset: float = 0.0) -> None:
         ok = np.all([~np.isnan(tel[k]) for k in (*NEEDED, "vgz")], axis=0)
         self._tel = Telemetry({k: tel[k][ok] for k in ("t", *NEEDED, "vgz")})
+        tof = tel["tof"][ok] if "tof" in tel.fields else np.full(int(ok.sum()), np.nan)
+        self._has_tof = bool(np.any(~np.isnan(tof)))
+        self._tof = np.where(tof <= MAX_TOF_CM, tof, np.nan)       # out of range reads as 6553
         self.yaw0, self.offset = yaw0_deg, offset
         self._v = tello_velocity_to_world(*(self._tel[k] for k in ("vgx", "vgy", "vgz")), yaw0_deg)
 
@@ -57,7 +63,10 @@ class TelemetrySampler:
             return None
         d = self._tel.at(t)
         v = np.array([np.interp(t, self._tel.t, self._v[:, k]) for k in range(3)])
-        return TelemetrySample(tello_attitude_to_rot(d["roll"], d["pitch"], d["yaw"] - self.yaw0), v, d["h"] / 100.0)
+        R = tello_attitude_to_rot(d["roll"], d["pitch"], d["yaw"] - self.yaw0)
+        if not self._has_tof:
+            return TelemetrySample(R, v, d["h"] / 100.0, SIGMA_H)
+        return TelemetrySample(R, v, float(np.interp(t, self._tel.t, self._tof)) / 100.0 * R[2, 2], SIGMA_TOF)
 
     def speed(self, t: np.ndarray) -> np.ndarray:
         """|velocity| at telemetry times ``t``, NaN where there is none."""
@@ -68,6 +77,18 @@ class TelemetrySampler:
 def fuse(results: list[TrackResult], sampler: TelemetrySampler, mount: Pose, **kw) -> list[FusedPose]:
     f = MetricFusion(mount, **kw)
     return [f.step(r, sampler) for r in results]
+
+
+def fuse_maps(results: list[TrackResult], sampler: TelemetrySampler, mount: Pose,
+              **kw) -> tuple[list[FusedPose], dict[int, Sim3]]:
+    """As :func:`fuse`, and where each map ended up in the world: {map_id: map -> world}."""
+    f, fused, maps = MetricFusion(mount, **kw), [], {}
+    for r in results:
+        fused.append(f.step(r, sampler))
+        placed = f.map_to_world(r)
+        if placed is not None:
+            maps[r.map_id] = placed
+    return fused, maps
 
 
 def first_leg(p: np.ndarray, back: float = 0.5) -> float:
@@ -90,6 +111,8 @@ class FuseSummary:
     error: float | None = None              # m, RMS vs ground truth, no alignment (synthetic only)
     error_telemetry: float | None = None    # the same for telemetry alone
     path: float = math.nan                  # m, reference path
+    maps: dict[int, Sim3] = field(default_factory=dict)       # map -> world, at each map's last pose
+    track_dir: Path | None = None
 
 
 def run(a: argparse.Namespace) -> FuseSummary:
@@ -108,9 +131,9 @@ def run(a: argparse.Namespace) -> FuseSummary:
     t0 = t1 = None
     label = a.source if a.source.startswith("synthetic:") else Path(a.source).name
     if a.source.startswith("synthetic:"):
-        from ..synthetic.scene import TRAJECTORIES
+        from ..synthetic.scene import TRAJECTORIES, parse_sequence
         from ..synthetic.telemetry import simulate_telemetry
-        traj = TRAJECTORIES[a.source.split(":", 1)[1]](30.0)
+        traj = TRAJECTORIES[parse_sequence(a.source.split(":", 1)[1])[0]](30.0)
         tel = simulate_telemetry(traj, delay=SIM_DELAY)
         gt = np.array([t for t, _ in traj]), np.array([p.t for _, p in traj])
     else:
@@ -126,7 +149,7 @@ def run(a: argparse.Namespace) -> FuseSummary:
     off, corr = estimate_time_offset(results, sampler.speed)
     used = a.offset if a.offset is not None else (off if corr >= 0.8 else 0.0)
     sampler.offset = used
-    fused = fuse(results, sampler, mount)
+    fused, maps = fuse_maps(results, sampler, mount)
 
     have = [f for f in fused if f.T_world_base is not None]
     if not have:
@@ -137,7 +160,7 @@ def run(a: argparse.Namespace) -> FuseSummary:
     q = np.stack([np.interp(t + used, base.t, base.p[:, k]) for k in range(3)], axis=1)
     q[:, :2] += p[0, :2] - q[0, :2]
     out = FuseSummary(label, used, corr, fused, sum(f.source == "slam" for f in fused) / len(fused),
-                      first_leg(p), first_leg(q), path=path_length(q))
+                      first_leg(p), first_leg(q), path=path_length(q), maps=maps, track_dir=track_dir)
     print(f"{label}: time offset {used * 1000:+.0f} ms" + (f" (estimated {off * 1000:+.0f} ms, correlation {corr:.3f})"
                                                            if not math.isnan(corr) else " (could not be estimated)"))
     for m in dict.fromkeys(f.map_id for f in fused if f.source == "slam"):
