@@ -1,5 +1,23 @@
+# Fast DDS uses shared memory when participants share the host network.
+x-tello-ros: &tello-ros
+  network_mode: host
+  ipc: host
+  environment: &tello-domain
+    ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-42}"
+
 services:
   bridge:
-    network_mode: host
+    <<: *tello-ros
     environment:
+      <<: *tello-domain
       PAWN_GCS_URL: "${PAWN_GCS_URL:-http://127.0.0.1:8081}"
+
+  ros-core: *tello-ros
+  vision: *tello-ros
+
+  autopilot:
+    <<: *tello-ros
+    profiles: [autopilot]
+    extends:
+      file: compose.autopilot.yaml
+      service: autopilot

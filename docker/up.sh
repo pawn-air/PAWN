@@ -17,6 +17,7 @@ compose_files=(-f compose.yaml)
 camera_mode=bridge
 explicit_camera_mode=false
 tello=false
+autopilot=false
 build_only=false
 offline=false
 
@@ -43,7 +44,7 @@ HELP
             ;;
         --sim|--bridge) camera_mode=bridge; explicit_camera_mode=true ;;
         --euroc) camera_mode=euroc; explicit_camera_mode=true ;;
-        --autopilot) compose_files+=(-f compose.autopilot.yaml) ;;
+        --autopilot) autopilot=true ;;
         --gpu) compose_files+=(-f compose.nvidia.yaml) ;;
         --tello) tello=true ;;
         --build-only) build_only=true ;;
@@ -71,10 +72,8 @@ fi
 
 services=()
 if "$tello"; then
-    if "$explicit_camera_mode" && [[ "$camera_mode" == bridge ]]; then
-        export PAWN_ROS_DOMAIN_ID="${PAWN_ROS_DOMAIN_ID:-42}"
-    else
-        if (( $# || ${#compose_files[@]} > 2 )) || "$explicit_camera_mode"; then
+    if ! "$explicit_camera_mode" || [[ "$camera_mode" != bridge ]]; then
+        if (( $# || ${#compose_files[@]} > 2 )) || "$explicit_camera_mode" || "$autopilot"; then
             printf '%s\n' 'Use --tello --bridge for live ROS services and camera calibration.' >&2
             exit 2
         fi
@@ -82,6 +81,14 @@ if "$tello"; then
         services=(gcs)
     fi
     compose_files+=(-f compose.tello.yaml)
+fi
+
+if "$autopilot"; then
+    if "$tello"; then
+        compose_files+=(--profile autopilot)
+    else
+        compose_files+=(-f compose.autopilot.yaml)
+    fi
 fi
 
 if [[ "$camera_mode" == bridge ]]; then
