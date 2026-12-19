@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PAWN Ground Control</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230b0f14' stroke='%2322d3ee' stroke-width='3'/%3E%3Cpath d='M9 16h14M16 9v14' stroke='%2322d3ee' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2314161a' stroke='%23eceef2' stroke-width='3'/%3E%3Cpath d='M9 16h14M16 9v14' stroke='%23eceef2' stroke-width='3'/%3E%3C/svg%3E">
 <link rel="manifest" href="/manifest.json">
-<meta name="theme-color" content="#080b10">
+<meta name="theme-color" content="#0d0e11">
 <link rel="apple-touch-icon" href="/icon.svg">
 <link rel="stylesheet" href="/css/app.css">
 </head>
@@ -29,7 +29,7 @@
   </div>
 </header>
 
-<main class="layout">
+<main class="layout" id="mainLayout">
   <!-- ============================== LEFT: FLIGHT ============================== -->
   <aside class="col left">
     <section class="card">
@@ -62,15 +62,26 @@
     </section>
   </aside>
 
+  <div class="splitter v-split" id="splitLeft" role="separator" aria-orientation="vertical" aria-label="Resize left panel" tabindex="0" title="Drag to resize · Double-click to reset"></div>
+
   <!-- ============================== CENTER ============================== -->
-  <section class="col center">
-    <div class="video-wrap" id="videoWrap">
-      <canvas id="video"></canvas>
-      <div id="videoMsg" class="video-msg">No video — connect to a Tello (or run with <code>--sim</code>)</div>
-      <div class="video-tools"><button id="btnFull" class="chip" title="Fullscreen">⛶</button></div>
+  <section class="col center" id="centerCol">
+    <div class="center-top" id="centerTop">
+      <div class="video-wrap" id="videoWrap">
+        <canvas id="video"></canvas>
+        <img id="videoHud" class="video-hud hidden" alt="Vision HUD">
+        <div id="videoMsg" class="video-msg">No video — connect to a Tello (or run with <code>--sim</code>)</div>
+        <div class="video-tools">
+          <button id="btnVideoMode" class="chip" type="button" aria-pressed="false" title="Switch viewport between Raw FPV and Vision HUD">RAW</button>
+          <button id="btnFull" class="chip" type="button" title="Fullscreen">⛶</button>
+        </div>
+      </div>
     </div>
 
-    <div class="tabs" role="tablist">
+    <div class="splitter h-split" id="splitCenter" role="separator" aria-orientation="horizontal" aria-label="Resize video and tabs" tabindex="0" title="Drag to resize · Double-click to reset"></div>
+
+    <div class="center-bottom" id="centerBottom">
+      <div class="tabs" role="tablist">
       <button class="tab" data-tab="map">Map</button>
       <button class="tab" data-tab="mission">Mission</button>
       <button class="tab" data-tab="vision">Vision</button>
@@ -138,7 +149,10 @@
           <a class="btn ghost xs" href="/docs" target="_blank">API docs ↗</a></div>
       </div>
     </div>
+    </div>
   </section>
+
+  <div class="splitter v-split" id="splitRight" role="separator" aria-orientation="vertical" aria-label="Resize right panel" tabindex="0" title="Drag to resize · Double-click to reset"></div>
 
   <!-- ============================== RIGHT: RAW DATA ============================== -->
   <aside class="col right">

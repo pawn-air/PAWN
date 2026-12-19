@@ -109,6 +109,34 @@ class TestGcsHttpClient(unittest.TestCase):
         self.assertEqual(recorded_requests[1][2].get("content-type"), "application/json")
         self.assertEqual(json.loads(recorded_requests[1][3].decode("utf-8")), state_patch)
 
+    def test_post_autonomy_result(self):
+        recorded_requests = []
+
+        def fake_urlopen(req, timeout=None):
+            body = json.loads(req.data.decode("utf-8")) if req.data else None
+            recorded_requests.append((req.get_method(), req.full_url, body))
+            return _FakeHttpResponse(
+                json.dumps({"ok": True, "action": "rth", "success": False, "message": "no pose"}).encode()
+            )
+
+        client = PawnGcsHttpClient("http://127.0.0.1:8080")
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            resp = client.post_autonomy_result("tello1", "rth", False, "no pose")
+
+        self.assertEqual(resp["action"], "rth")
+        self.assertFalse(resp["success"])
+        self.assertEqual(resp["message"], "no pose")
+        self.assertEqual(
+            recorded_requests,
+            [
+                (
+                    "POST",
+                    "http://127.0.0.1:8080/api/drones/tello1/autonomy/result",
+                    {"action": "rth", "success": False, "message": "no pose"},
+                )
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

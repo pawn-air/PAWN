@@ -77,6 +77,16 @@ class PawnGcsHttpClient:
         raw = self._request("POST", f"/api/drones/{drone_id}/ros/state", payload)
         return json.loads(raw.decode("utf-8"))
 
+    def post_autonomy_result(
+        self, drone_id: str, action: str, success: bool, message: str
+    ) -> dict[str, Any]:
+        raw = self._request(
+            "POST",
+            f"/api/drones/{drone_id}/autonomy/result",
+            {"action": str(action), "success": bool(success), "message": str(message)},
+        )
+        return json.loads(raw.decode("utf-8"))
+
     @property
     def ws_base_url(self) -> str:
         if self.base_url.startswith("https://"):

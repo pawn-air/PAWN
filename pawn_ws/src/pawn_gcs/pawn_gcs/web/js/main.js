@@ -3,6 +3,7 @@
 import { $, $$, api, store, on, emit, h, hhmmss, fmt, connectWS, select, sel, selId, toast } from './core.js';
 import { videoStats } from './video.js';
 import './control.js';
+import './layout.js';
 import './tabs/console.js';
 import './tabs/telemetry.js';
 import './tabs/review.js';

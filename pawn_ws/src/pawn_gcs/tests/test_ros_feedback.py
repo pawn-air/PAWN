@@ -97,6 +97,39 @@ class TestRosFeedbackStore(unittest.TestCase):
         all_st["sim1"]["autopilot_state"] = "MUTATED"
         self.assertEqual(store.get_state("sim1")["autopilot_state"], "EXPLORE")
 
+    def test_record_autonomy_result_and_slam_fields(self) -> None:
+        store = RosFeedbackStore()
+        with self.assertRaises(ValueError):
+            store.record_autonomy_result("tello1", "invalid_action", False, "nope")
+
+        entry = store.record_autonomy_result(
+            "tello1", "rth", False, "Cannot start RTH: no valid home/current pose", ts=200.5
+        )
+        self.assertEqual(entry["action"], "rth")
+        self.assertFalse(entry["success"])
+        self.assertEqual(entry["t"], 200.5)
+        entry["message"] = "MUTATED"
+
+        st = store.update_state(
+            "tello1",
+            {
+                "slam_state": "TRACKING_OK",
+                "map_points": [[0.5, -0.2], [1.0, 0.3]],
+                "map_points_count": 2,
+                "trail": [[0.0, 0.0], [0.1, 0.05]],
+                "frontiers_count": 5,
+            },
+        )
+        self.assertEqual(
+            st["last_autonomy_result"]["message"],
+            "Cannot start RTH: no valid home/current pose",
+        )
+        self.assertEqual(st["slam_state"], "TRACKING_OK")
+        self.assertEqual(st["map_points_count"], 2)
+        self.assertEqual(len(st["trail"]), 2)
+        self.assertEqual(st["frontiers_count"], 5)
+        self.assertEqual(st["updated_at"] >= 200.5, True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,11 @@ Subscribes (relative, namespaced under /drone_<id>):
   - vision/hud_annotated            (sensor_msgs/Image)        -> pushed to GCS Vision HUD
   - autopilot/state                 (std_msgs/String)          -> pushed to GCS ROS state
   - autopilot/planned_path          (nav_msgs/Path)            -> pushed to GCS ROS state
-  - map/scaled_pose                 (geometry_msgs/PoseStamped)-> pushed to GCS ROS state
+  - map/scaled_pose                 (geometry_msgs/PoseStamped)-> pushed to GCS ROS state (primary pose)
+  - slam/pose                       (geometry_msgs/PoseStamped)-> fallback pose when scaled_pose is stale
+  - slam/tracking_state             (std_msgs/String)          -> pushed to GCS ROS state as slam_state
+  - /global_map/pointcloud          (sensor_msgs/PointCloud2)  -> decimated 2D [x, y] map_points
+  - /autopilot/frontiers            (visualization_msgs/MarkerArray) -> frontiers_count for pre-flight
   - vision/risk_report              (std_msgs/String)          -> pushed to GCS ROS state
   - vision/active_inspection_goal   (std_msgs/String)          -> pushed to GCS ROS state
   - /hazards/confirmed_3d           (pawn_interfaces/Hazard3D) -> optional, pushed to GCS ROS state
@@ -25,6 +29,7 @@ import copy
 import json
 import math
 import os
+import struct
 import threading
 import time
 from typing import Any
@@ -46,9 +51,10 @@ try:
     from nav_msgs.msg import Path
     from rclpy.node import Node
     from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
-    from sensor_msgs.msg import Image, Imu
+    from sensor_msgs.msg import Image, Imu, PointCloud2
     from std_msgs.msg import Float32, String
     from std_srvs.srv import Trigger
+    from visualization_msgs.msg import MarkerArray
 
     ROS2_AVAILABLE = True
 except ImportError:
@@ -74,7 +80,13 @@ def _parse_json_or_str(text: str) -> Any:
 
 
 def _encode_hud_jpeg(
-    encoding: str, width: int, height: int, step: int, data: bytes
+    encoding: str,
+    width: int,
+    height: int,
+    step: int,
+    data: bytes,
+    max_width: int = 640,
+    jpeg_quality: int = 65,
 ) -> bytes | None:
     if width <= 0 or height <= 0 or not data:
         return None
@@ -101,8 +113,87 @@ def _encode_hud_jpeg(
         img = cv2.cvtColor(img, cv2.COLOR_RGBA2BGR)
     elif enc not in ("bgr8", "mono8", "8uc1"):
         return None
-    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 75])
+    if max_width > 0 and width > max_width:
+        scale = max_width / float(width)
+        new_h = max(1, int(round(height * scale)))
+        img = cv2.resize(img, (max_width, new_h), interpolation=cv2.INTER_AREA)
+    quality = max(10, min(95, int(jpeg_quality)))
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
     return buf.tobytes() if ok else None
+
+
+def _extract_xy_from_pointcloud2(msg: Any, max_points: int = 500) -> list[list[float]]:
+    """Decode and decimate 2D [x, y] float32 points from sensor_msgs/PointCloud2."""
+    if max_points <= 0:
+        return []
+    fields = getattr(msg, "fields", None) or ()
+    offsets = {f.name: f.offset for f in fields}
+    if "x" not in offsets or "y" not in offsets:
+        return []
+    step = int(getattr(msg, "point_step", 0))
+    if step <= 0:
+        return []
+    raw_data = getattr(msg, "data", b"")
+    if not raw_data:
+        return []
+    ox, oy = int(offsets["x"]), int(offsets["y"])
+    fmt = ">f" if getattr(msg, "is_bigendian", False) else "<f"
+    data = memoryview(raw_data)
+    total = len(data) // step
+    if total <= 0:
+        return []
+    stride = max(1, total // max_points)
+    pts: list[list[float]] = []
+    for i in range(0, total, stride):
+        base = i * step
+        if base + ox + 4 > len(data) or base + oy + 4 > len(data):
+            break
+        x = struct.unpack_from(fmt, data, base + ox)[0]
+        y = struct.unpack_from(fmt, data, base + oy)[0]
+        if math.isfinite(x) and math.isfinite(y):
+            pts.append([round(float(x), 2), round(float(y), 2)])
+            if len(pts) >= max_points:
+                break
+    return pts
+
+
+def _append_trail_point(
+    trail: list[list[float] | None],
+    x: float,
+    y: float,
+    min_step_m: float = 0.05,
+    max_points: int = 400,
+    max_jump_m: float = 1.5,
+) -> bool:
+    """Append a 2D [x, y] point to trail, inserting a None break on large SLAM jumps."""
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return False
+    if trail and trail[-1] is not None:
+        dist = math.hypot(x - trail[-1][0], y - trail[-1][1])
+        if dist < min_step_m:
+            return False
+        if max_jump_m > 0 and dist > max_jump_m:
+            trail.append(None)
+    trail.append([round(float(x), 3), round(float(y), 3)])
+    if max_points > 0 and len(trail) > max_points:
+        del trail[: len(trail) - max_points]
+        while trail and trail[0] is None:
+            trail.pop(0)
+    return True
+
+
+def _count_frontiers_marker_array(msg: Any) -> int:
+    """Count active frontier points inside a MarkerArray, ignoring DELETE/DELETEALL markers."""
+    count = 0
+    for marker in getattr(msg, "markers", None) or ():
+        if int(getattr(marker, "action", 0)) >= 2:
+            continue
+        pts = getattr(marker, "points", None)
+        if pts:
+            count += len(pts)
+        else:
+            count += 1
+    return count
 
 
 class PawnGcsBridgeNode(Node if ROS2_AVAILABLE else object):
@@ -124,6 +215,14 @@ class PawnGcsBridgeNode(Node if ROS2_AVAILABLE else object):
         self.declare_parameter("max_yaw_rate", 1.0)
         self.declare_parameter("stick_limit", 50)
         self.declare_parameter("cmd_timeout_sec", 0.5)
+        self.declare_parameter("hud_max_width", 640)
+        self.declare_parameter("hud_jpeg_quality", 65)
+        self.declare_parameter("map_points_max", 500)
+        self.declare_parameter("map_points_min_interval_sec", 1.0)
+        self.declare_parameter("trail_min_step_m", 0.05)
+        self.declare_parameter("trail_max_points", 400)
+        self.declare_parameter("trail_max_jump_m", 1.5)
+        self.declare_parameter("scaled_pose_priority_sec", 2.0)
 
         self.drone_id = int(self.get_parameter("drone_id").value)
         self.gcs_url = str(self.get_parameter("gcs_url").value)
@@ -134,6 +233,18 @@ class PawnGcsBridgeNode(Node if ROS2_AVAILABLE else object):
         self.max_yaw_rate = float(self.get_parameter("max_yaw_rate").value)
         self.stick_limit = int(self.get_parameter("stick_limit").value)
         self.cmd_timeout_sec = float(self.get_parameter("cmd_timeout_sec").value)
+        self.hud_max_width = int(self.get_parameter("hud_max_width").value)
+        self.hud_jpeg_quality = int(self.get_parameter("hud_jpeg_quality").value)
+        self.map_points_max = int(self.get_parameter("map_points_max").value)
+        self.map_points_min_interval_sec = float(
+            self.get_parameter("map_points_min_interval_sec").value
+        )
+        self.trail_min_step_m = float(self.get_parameter("trail_min_step_m").value)
+        self.trail_max_points = int(self.get_parameter("trail_max_points").value)
+        self.trail_max_jump_m = float(self.get_parameter("trail_max_jump_m").value)
+        self.scaled_pose_priority_sec = float(
+            self.get_parameter("scaled_pose_priority_sec").value
+        )
 
         self.camera_frame = f"drone_{self.drone_id}/camera_optical_frame"
         self.base_frame = f"drone_{self.drone_id}/base_link"
@@ -170,6 +281,18 @@ class PawnGcsBridgeNode(Node if ROS2_AVAILABLE else object):
         self.sub_scaled_pose = self.create_subscription(
             PoseStamped, "map/scaled_pose", self._on_scaled_pose, 10
         )
+        self.sub_slam_pose = self.create_subscription(
+            PoseStamped, "slam/pose", self._on_slam_pose, 10
+        )
+        self.sub_slam_tracking_state = self.create_subscription(
+            String, "slam/tracking_state", self._on_slam_tracking_state, 10
+        )
+        self.sub_pointcloud = self.create_subscription(
+            PointCloud2, "/global_map/pointcloud", self._on_pointcloud, 5
+        )
+        self.sub_frontiers = self.create_subscription(
+            MarkerArray, "/autopilot/frontiers", self._on_frontiers, 10
+        )
         self.sub_risk_report = self.create_subscription(
             String, "vision/risk_report", self._on_risk_report, 10
         )
@@ -198,6 +321,11 @@ class PawnGcsBridgeNode(Node if ROS2_AVAILABLE else object):
         self._latest_hud_frame: tuple[str, int, int, int, bytes] | None = None
         self._hud_seq: int = 0
         self._hazards: dict[str, dict[str, Any]] = {}
+        self._trail: list[list[float] | None] = []
+        self._last_pose_source: str = ""
+        self._last_scaled_pose_mono: float = 0.0
+        self._last_pointcloud_mono: float = 0.0
+        self._pending_autonomy_results: list[dict[str, Any]] = []
         self._ros_state: dict[str, Any] = {}
         self._ros_state_dirty: bool = False
         self._stop_event = threading.Event()
@@ -324,20 +452,72 @@ class PawnGcsBridgeNode(Node if ROS2_AVAILABLE else object):
             self._ros_state["planned_path"] = pts
             self._ros_state_dirty = True
 
-    def _on_scaled_pose(self, msg: PoseStamped) -> None:
+    def _record_pose(self, msg: PoseStamped, source: str) -> None:
         q = msg.pose.orientation
         siny_cosp = 2.0 * (q.w * q.z + q.x * q.y)
         cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
         yaw = math.atan2(siny_cosp, cosy_cosp)
+        x = float(msg.pose.position.x)
+        y = float(msg.pose.position.y)
+        z = float(msg.pose.position.z)
+        now_t = time.time()
         pose = {
-            "x": round(float(msg.pose.position.x), 3),
-            "y": round(float(msg.pose.position.y), 3),
-            "z": round(float(msg.pose.position.z), 3),
+            "x": round(x, 3),
+            "y": round(y, 3),
+            "z": round(z, 3),
             "yaw": round(yaw, 4),
             "frame_id": msg.header.frame_id,
+            "source": source,
+            "t": now_t,
         }
         with self._ros_lock:
             self._ros_state["pose"] = pose
+            self._ros_state["pose_updated_at"] = now_t
+            if self._last_pose_source and self._last_pose_source != source:
+                if self._trail and self._trail[-1] is not None:
+                    self._trail.append(None)
+            self._last_pose_source = source
+            if _append_trail_point(
+                self._trail,
+                x,
+                y,
+                self.trail_min_step_m,
+                self.trail_max_points,
+                self.trail_max_jump_m,
+            ):
+                self._ros_state["trail"] = list(self._trail)
+            self._ros_state_dirty = True
+
+    def _on_scaled_pose(self, msg: PoseStamped) -> None:
+        self._last_scaled_pose_mono = time.monotonic()
+        self._record_pose(msg, "scaled")
+
+    def _on_slam_pose(self, msg: PoseStamped) -> None:
+        if (time.monotonic() - self._last_scaled_pose_mono) > self.scaled_pose_priority_sec:
+            self._record_pose(msg, "raw_slam")
+
+    def _on_slam_tracking_state(self, msg: String) -> None:
+        state = msg.data.strip().upper()
+        with self._ros_lock:
+            self._ros_state["slam_state"] = state
+            self._ros_state["slam_state_at"] = time.time()
+            self._ros_state_dirty = True
+
+    def _on_pointcloud(self, msg: PointCloud2) -> None:
+        now = time.monotonic()
+        if (now - self._last_pointcloud_mono) < self.map_points_min_interval_sec:
+            return
+        self._last_pointcloud_mono = now
+        pts = _extract_xy_from_pointcloud2(msg, max_points=self.map_points_max)
+        with self._ros_lock:
+            self._ros_state["map_points"] = pts
+            self._ros_state["map_points_count"] = len(pts)
+            self._ros_state_dirty = True
+
+    def _on_frontiers(self, msg: MarkerArray) -> None:
+        count = _count_frontiers_marker_array(msg)
+        with self._ros_lock:
+            self._ros_state["frontiers_count"] = count
             self._ros_state_dirty = True
 
     def _on_risk_report(self, msg: String) -> None:
@@ -392,22 +572,36 @@ class PawnGcsBridgeNode(Node if ROS2_AVAILABLE else object):
             self._ros_state["hazards"] = list(self._hazards.values())
             self._ros_state_dirty = True
 
+    def _enqueue_autonomy_result(self, action: str, success: bool, message: str) -> None:
+        entry = {
+            "action": str(action),
+            "success": bool(success),
+            "message": str(message),
+            "t": time.time(),
+        }
+        with self._ros_lock:
+            self._pending_autonomy_results.append(entry)
+            self._ros_state["last_autonomy_result"] = entry
+            self._ros_state_dirty = True
+
     def _on_autonomy_request(self, action: str) -> None:
         client = self._autonomy_clients.get(action)
         if client is None:
-            self.get_logger().warn(f"[PAWN BRIDGE] unknown autonomy action '{action}'")
+            msg = f"Unknown autonomy action '{action}'"
+            self.get_logger().warn(f"[PAWN BRIDGE] {msg}")
+            self._enqueue_autonomy_result(action, False, msg)
             return
         if not client.service_is_ready():
-            self.get_logger().warn(
-                f"[PAWN BRIDGE] autonomy service for '{action}' not ready"
-            )
+            msg = f"Autopilot service '{action}' not ready (is pawn_autopilot running?)"
+            self.get_logger().warn(f"[PAWN BRIDGE] {msg}")
+            self._enqueue_autonomy_result(action, False, msg)
             return
         try:
             future = client.call_async(Trigger.Request())
         except Exception as exc:
-            self.get_logger().warn(
-                f"[PAWN BRIDGE] autonomy '{action}' call failed: {exc}"
-            )
+            msg = f"Service call failed: {exc}"
+            self.get_logger().warn(f"[PAWN BRIDGE] autonomy '{action}' {msg}")
+            self._enqueue_autonomy_result(action, False, msg)
             return
 
         def _done(fut: Any) -> None:
@@ -416,8 +610,11 @@ class PawnGcsBridgeNode(Node if ROS2_AVAILABLE else object):
                 self.get_logger().info(
                     f"[PAWN BRIDGE] autonomy '{action}' -> success={res.success} msg='{res.message}'"
                 )
+                self._enqueue_autonomy_result(action, bool(res.success), str(res.message))
             except Exception as exc:
-                self.get_logger().warn(f"[PAWN BRIDGE] autonomy '{action}' error: {exc}")
+                msg = f"Service error: {exc}"
+                self.get_logger().warn(f"[PAWN BRIDGE] autonomy '{action}' {msg}")
+                self._enqueue_autonomy_result(action, False, msg)
 
         future.add_done_callback(_done)
 
@@ -491,19 +688,42 @@ class PawnGcsBridgeNode(Node if ROS2_AVAILABLE else object):
                 hud_frame = None
                 hud_seq = 0
                 state_snapshot = None
+                autonomy_results: list[dict[str, Any]] = []
                 now = time.monotonic()
 
                 with self._ros_lock:
                     if self._hud_seq != last_sent_hud_seq and self._latest_hud_frame is not None:
                         hud_frame = self._latest_hud_frame
                         hud_seq = self._hud_seq
-                    if self._ros_state_dirty and (now - last_state_sent) >= 0.5:
+                    if self._pending_autonomy_results:
+                        autonomy_results = self._pending_autonomy_results
+                        self._pending_autonomy_results = []
+                    if self._ros_state_dirty and (now - last_state_sent) >= 0.4:
                         state_snapshot = copy.deepcopy(self._ros_state)
                         self._ros_state_dirty = False
 
+                for res in autonomy_results:
+                    try:
+                        await asyncio.to_thread(
+                            self.client.post_autonomy_result,
+                            self.gcs_drone_id,
+                            res["action"],
+                            res["success"],
+                            res["message"],
+                        )
+                    except Exception as exc:
+                        self.get_logger().warn(
+                            f"[PAWN BRIDGE] post_autonomy_result failed: {exc}"
+                        )
+
                 if hud_frame is not None:
                     try:
-                        jpeg_bytes = await asyncio.to_thread(_encode_hud_jpeg, *hud_frame)
+                        jpeg_bytes = await asyncio.to_thread(
+                            _encode_hud_jpeg,
+                            *hud_frame,
+                            max_width=self.hud_max_width,
+                            jpeg_quality=self.hud_jpeg_quality,
+                        )
                         if jpeg_bytes:
                             await asyncio.to_thread(
                                 self.client.post_vision_hud, self.gcs_drone_id, jpeg_bytes
@@ -527,7 +747,7 @@ class PawnGcsBridgeNode(Node if ROS2_AVAILABLE else object):
                             f"[PAWN BRIDGE] post_ros_state failed: {exc}"
                         )
 
-                await asyncio.sleep(0.2)
+                await asyncio.sleep(0.1)
 
         await asyncio.gather(
             auto_connect_loop(), video_loop(), control_loop(), ros_feedback_loop()
