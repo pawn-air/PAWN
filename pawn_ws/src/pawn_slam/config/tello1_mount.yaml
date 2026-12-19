@@ -1,0 +1,11 @@
+# Tello 1 camera mount: camera_optical_frame relative to base_link (FLU). Read by transforms.mount_from_yaml.
+#
+# camera_pitch_down_deg: measured 2026-12-19 (GCS session camera_tilt). Drone level on the floor (telemetry
+#   pitch/roll 0, accelerometer within 0.2 deg), 2.00 m from a wall with a 9 cm baseboard, lens centre 15 mm
+#   above the floor; undistorted snapshot, both baseboard edges fitted: 11.56 deg (top) and 11.68 deg
+#   (bottom). The 9 cm board spans 41.2 px, exactly what fy predicts at 2.00 m. Estimated error ~0.3 deg.
+#   Camera roll on the mount: below 0.5 deg (not modelled).
+# camera_offset_m: camera position in base_link (x forward, y left, z up), base_link = body centre.
+#   Measured 2026-12-19: lens 37 mm ahead of the body centre, on the centre line (y = 0). z not measured (0).
+camera_pitch_down_deg: 11.6
+camera_offset_m: [0.037, 0.0, 0.0]

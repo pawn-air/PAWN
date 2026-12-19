@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+* Fix: Ctrl+C did not stop the server while a browser tab was open and no video frames were arriving (drone
+  off, link lost, `streamoff`): the video WebSocket never noticed the close, so the server waited forever and
+  a second Ctrl+C killed it without closing the recording (no `end` in `meta.json`, tail of `udp.log` lost,
+  and a video still recording would not have been finalised). The video socket now watches for the close.
+
 ## 3.1.0 — recordings usable as SLAM datasets
 * `video.mp4` holds every decoded frame exactly once with its real time (variable frame rate); frames are no
   longer duplicated or skipped to fake a constant 30 fps.

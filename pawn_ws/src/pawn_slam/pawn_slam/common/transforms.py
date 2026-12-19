@@ -82,12 +82,26 @@ def rot_from_rpy(roll: float, pitch: float, yaw: float) -> np.ndarray:
     ])
 
 
+def rot_to_rpy(R) -> np.ndarray:
+    """Inverse of :func:`rot_from_rpy`: (roll, pitch, yaw) in radians, pitch in [-pi/2, pi/2]."""
+    R = np.asarray(R, dtype=float)
+    pitch = np.arcsin(np.clip(-R[2, 0], -1.0, 1.0))
+    return np.array([np.arctan2(R[2, 1], R[2, 2]), pitch, np.arctan2(R[1, 0], R[0, 0])])
+
+
+def project_to_so3(M) -> np.ndarray:
+    """The rotation nearest to a 3x3 matrix (Frobenius), e.g. the chordal mean of rotations from their sum."""
+    U, _, Vt = np.linalg.svd(np.asarray(M, dtype=float))
+    return U @ np.diag([1.0, 1.0, np.sign(np.linalg.det(U @ Vt))]) @ Vt
+
+
 def tello_attitude_to_rot(roll_deg: float, pitch_deg: float, yaw_deg: float) -> np.ndarray:
     """Tello state ``roll``/``pitch``/``yaw`` (degrees) -> rotation of base_link (FLU) in a gravity-aligned frame.
 
-    UNVERIFIED: assumes the Tello reports aircraft angles (roll + = right side down, pitch + = nose up,
-    yaw + = clockwise seen from above). In FLU that is roll +, pitch -, yaw -. Check against a recorded
-    flight (tilt nose up, roll right, turn right) before relying on it.
+    The Tello reports aircraft angles: roll + = right side down, pitch + = nose up, yaw + = clockwise seen
+    from above. In FLU that is roll +, pitch -, yaw -. Verified 2026-12-19 on Tello 1 with hand-held GCS
+    recordings (pitch/roll: tilts, cross-checked with the accelerometer; yaw: flat turns, cross-checked
+    with the image motion). Like any Euler angles they are meaningless near pitch = +-90 deg.
     """
     return rot_from_rpy(np.radians(roll_deg), -np.radians(pitch_deg), -np.radians(yaw_deg))
 
@@ -148,6 +162,15 @@ def interpolate(a: Pose, b: Pose, s: float) -> Pose:
 def base_to_optical(pitch_down_deg: float = 0.0, t=(0.0, 0.0, 0.0)) -> Pose:
     """T_base_optical: camera mounted at ``t`` (FLU, m), tilted down by ``pitch_down_deg``.
 
-    Tello mount values (tilt, offset) are not measured yet: they come with the calibration.
+    Measured Tello values are in ``config/<drone>_mount.yaml``: load them with :func:`mount_from_yaml`.
     """
     return Pose(rot_from_rpy(0.0, np.radians(pitch_down_deg), 0.0) @ R_BASE_OPTICAL, t)
+
+
+def mount_from_yaml(path) -> Pose:
+    """T_base_optical from a mount file (``camera_pitch_down_deg``, ``camera_offset_m``)."""
+    from pathlib import Path
+
+    import yaml
+    m = yaml.safe_load(Path(path).read_text("utf-8"))
+    return base_to_optical(float(m["camera_pitch_down_deg"]), tuple(float(v) for v in m["camera_offset_m"]))

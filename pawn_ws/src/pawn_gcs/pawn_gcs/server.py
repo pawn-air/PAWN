@@ -199,9 +199,17 @@ def create_app(cfg: AppConfig) -> FastAPI:
             return
         n = gcs.nodes[drone]
         last = 0
+
+        async def until_closed():
+            # the viewer never sends anything: receive() only returns when the socket closes. Without this the
+            # loop below never notices a close while no frames arrive, and server shutdown waits for it forever
+            while (await ws.receive())["type"] != "websocket.disconnect":
+                pass
+
+        closed = asyncio.create_task(until_closed())
         try:
-            while True:
-                fr = await asyncio.to_thread(n.video.store.wait_newer, last, 1.0)
+            while not closed.done():
+                fr = await asyncio.to_thread(n.video.store.wait_newer, last, 0.5)
                 if fr is None:
                     continue
                 min_dt = 1.0 / max(1, int(gcs.settings.get("video.max_fps", 30)))
@@ -211,6 +219,8 @@ def create_app(cfg: AppConfig) -> FastAPI:
                 await asyncio.sleep(min_dt * 0.5)
         except (WebSocketDisconnect, RuntimeError, ConnectionError):
             pass
+        finally:
+            closed.cancel()
 
     # ------------------------------------------------------------- static UI
     # The JS/CSS are served under a per-start URL prefix, so a browser can never keep running

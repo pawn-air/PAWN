@@ -1,0 +1,17 @@
+diff --git a/include/System.h b/include/System.h
+index 872c86e..5d1ce33 100644
+--- a/include/System.h
++++ b/include/System.h
+@@ -186,6 +186,12 @@ public:
+ 
+     float GetImageScale();
+ 
++    // PAWN: access for an external driver (map ids, all maps, final per-frame poses, waiting for the threads)
++    Atlas* GetAtlas() { return mpAtlas; }
++    Tracking* GetTracker() { return mpTracker; }
++    LocalMapping* GetLocalMapper() { return mpLocalMapper; }
++    LoopClosing* GetLoopCloser() { return mpLoopCloser; }
++
+ #ifdef REGISTER_TIMES
+     void InsertRectTime(double& time);
+     void InsertResizeTime(double& time);
