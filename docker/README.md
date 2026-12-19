@@ -60,6 +60,8 @@ Canlı ROS akışı için `--tello --bridge` seçeneklerini birlikte kullan:
 
 Seçilen imajları internet varken `--build-only` ile hazırla, sonra aynı seçenekleri `--offline` ile çalıştır. Canlı modda köprü, GCS'ye `http://127.0.0.1:8081` üzerinden erişir. Köprü, ROS Core, Vision ve `--autopilot` ile eklenen Autopilot, Fast DDS için Linux host ağını ve paylaşımlı belleğini kullanır. Ortak ROS domain değeri varsayılan olarak `42` olup `PAWN_ROS_DOMAIN_ID` ile değiştirilebilir.
 
+Canlı ROS servisleri [fastdds-tello.xml](fastdds-tello.xml) profilini Compose üzerinden yükler. Profil, yaklaşık 2 MiB boyutundaki 960×720 BGR karelerinin aktarımı için katılımcı başına 16 MiB paylaşımlı bellek ayırır. Mevcut imajlarla bu profili devreye almak için `./docker/up.sh --tello --bridge --offline` çalıştır.
+
 Canlı modda her servisin gördüğü ROS düğümlerini ve SLAM durumunu kontrol et:
 
 ```bash

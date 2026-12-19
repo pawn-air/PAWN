@@ -2,14 +2,22 @@
 x-tello-ros: &tello-ros
   network_mode: host
   ipc: host
-  environment: &tello-domain
+  configs:
+    - source: fastdds-tello
+      target: /etc/fastdds-tello.xml
+  environment: &tello-env
     ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-42}"
+    FASTRTPS_DEFAULT_PROFILES_FILE: /etc/fastdds-tello.xml
+
+configs:
+  fastdds-tello:
+    file: ./docker/fastdds-tello.xml
 
 services:
   bridge:
     <<: *tello-ros
     environment:
-      <<: *tello-domain
+      <<: *tello-env
       PAWN_GCS_URL: "${PAWN_GCS_URL:-http://127.0.0.1:8081}"
 
   ros-core: *tello-ros
