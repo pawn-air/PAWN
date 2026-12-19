@@ -58,7 +58,25 @@ Canlı ROS akışı için `--tello --bridge` seçeneklerini birlikte kullan:
 ./docker/up.sh --tello --bridge
 ```
 
-Seçilen imajları internet varken `--build-only` ile hazırla, sonra aynı seçenekleri `--offline` ile çalıştır. Canlı modda köprü, GCS'ye host ağından `http://127.0.0.1:8081` üzerinden erişir. ROS servisleri varsayılan olarak domain 42 kullanır.
+Seçilen imajları internet varken `--build-only` ile hazırla, sonra aynı seçenekleri `--offline` ile çalıştır. Canlı modda köprü, GCS'ye `http://127.0.0.1:8081` üzerinden erişir. Köprü, ROS Core, Vision ve `--autopilot` ile eklenen Autopilot, Fast DDS için Linux host ağını ve paylaşımlı belleğini kullanır. Ortak ROS domain değeri varsayılan olarak `42` olup `PAWN_ROS_DOMAIN_ID` ile değiştirilebilir.
+
+Canlı ROS servisleri [fastdds-tello.xml](fastdds-tello.xml) profilini Compose üzerinden yükler. Profil, yaklaşık 2 MiB boyutundaki 960×720 BGR karelerinin aktarımı için katılımcı başına 16 MiB paylaşımlı bellek ayırır. Mevcut imajlarla bu profili devreye almak için `./docker/up.sh --tello --bridge --offline` çalıştır.
+
+Canlı modda her servisin gördüğü ROS düğümlerini ve SLAM durumunu kontrol et:
+
+```bash
+for service in bridge ros-core vision; do
+    docker exec "pawn-tello-${service}-1" pawn-ros-entrypoint ros2 node list --no-daemon --spin-time 2
+done
+docker exec pawn-tello-ros-core-1 pawn-ros-entrypoint ros2 topic echo /drone_1/slam/tracking_state --once
+```
+
+Görüntü beklerken `WAITING`, harita kurulurken `INITIALIZING`, takip sırasında `TRACKING_OK`, takip kaybında `LOST` yayınlanır. GCS'de video açıldığında aşağıdaki komutları ayrı terminallerde çalıştır. Her ikisinde de düzenli kare akışını gördükten sonra `Ctrl+C` ile ölçümü durdur.
+
+```bash
+docker exec -it pawn-tello-ros-core-1 pawn-ros-entrypoint ros2 topic hz /drone_1/camera/image_raw
+docker exec -it pawn-tello-vision-1 pawn-ros-entrypoint ros2 topic hz /drone_1/camera/image_raw
+```
 
 ## Köprü ve autopilot ortam değişkenleri
 

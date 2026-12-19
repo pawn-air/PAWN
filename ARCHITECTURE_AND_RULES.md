@@ -53,6 +53,8 @@ Sub-teams must publish and subscribe **strictly** to these topics so the Web GCS
   * Voxel-downsampled 3D map in the `world` frame (published at 2–5 Hz for autopilot and GCS 2D `Map` rendering).
 * `/drone_<id>/slam/pose` (`geometry_msgs/msg/PoseStamped`)
   * Real-time 6-DoF pose of the drone in the `world` frame (20–30 Hz).
+* `/drone_<id>/slam/tracking_state` (`std_msgs/msg/String`)
+  * ORB-SLAM3 publishes on transitions and once per second. `WAITING` means the camera has yet to deliver a frame or has been silent for at least two seconds. `INITIALIZING` means the initial map is being built. `TRACKING_OK` indicates successful tracking. `LOST` indicates tracking loss or a frame processing error.
 * `/hazards/confirmed_3d` (`pawn_interfaces/msg/Hazard3D`)
   * Created by raycasting `Detection2D` pixels against the 3D SLAM map. Deduplicated so the same crack or human isn't spawned 100 times.
 

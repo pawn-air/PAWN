@@ -1,3 +1,4 @@
+#include <chrono>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -12,6 +13,7 @@
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <std_msgs/msg/float32.hpp>
+#include <std_msgs/msg/string.hpp>
 #include <cv_bridge/cv_bridge.hpp>
 #include <algorithm>
 
@@ -20,6 +22,7 @@
 
 #include <System.h>
 #include <MapPoint.h>
+#include <Tracking.h>
 
 class PawnOrbSlamNode : public rclcpp::Node
 {
@@ -97,6 +100,16 @@ public:
                 prefix + "/slam/scale", 10
             );
 
+        tracking_pub_ = create_publisher<std_msgs::msg::String>(
+            prefix + "/slam/tracking_state", 1);
+        // Keep late subscribers informed even when the camera is silent.
+        tracking_timer_ = create_wall_timer(std::chrono::seconds(1), [this]() {
+            if (std::chrono::steady_clock::now() - last_image_time_ >= std::chrono::seconds(2)) {
+                last_tracking_state_ = ORB_SLAM3::Tracking::NO_IMAGES_YET;
+            }
+            publishTrackingState();
+        });
+
         local_frame_ = "drone_" + std::to_string(drone_id) + "/slam_map";
         path_.header.frame_id = local_frame_;
 
@@ -126,9 +139,31 @@ public:
 
 private:
 
+    void publishTrackingState()
+    {
+        using Tracking = ORB_SLAM3::Tracking;
+        std_msgs::msg::String message;
+        switch (last_tracking_state_) {
+            case Tracking::SYSTEM_NOT_READY:
+            case Tracking::NO_IMAGES_YET:
+                message.data = "WAITING";
+                break;
+            case Tracking::NOT_INITIALIZED:
+                message.data = "INITIALIZING";
+                break;
+            case Tracking::OK:
+                message.data = "TRACKING_OK";
+                break;
+            default:
+                message.data = "LOST";
+        }
+        tracking_pub_->publish(message);
+    }
+
     void imageCallback(
         const sensor_msgs::msg::Image::ConstSharedPtr msg)
     {
+        last_image_time_ = std::chrono::steady_clock::now();
         try {
             // 1. ROS Image -> OpenCV
             auto cv_ptr = cv_bridge::toCvCopy(
@@ -151,18 +186,22 @@ private:
             image_count_++;
             const int state = slam_->GetTrackingState();
 
-            if (state != last_tracking_state_ || image_count_ % 30 == 0) {
+            const bool state_changed = state != last_tracking_state_;
+            if (state_changed) {
+                last_tracking_state_ = state;
+                publishTrackingState();
+            }
+            if (state_changed || image_count_ % 30 == 0) {
                 RCLCPP_INFO(
                     get_logger(),
                     "Images: %zu | Tracking state: %d | Timestamp: %.3f",
                     image_count_, state, timestamp
                 );
-                last_tracking_state_ = state;
             }
 
             // Publish poses only when tracking is successful
-            if (state != 2) {
-                if (state == 3) {
+            if (state != ORB_SLAM3::Tracking::OK) {
+                if (state == ORB_SLAM3::Tracking::RECENTLY_LOST) {
                     // Tracking lost/reset -> recalibrate scale on recovery
                     scale_initialized_ = false;
                 }
@@ -236,6 +275,8 @@ private:
             }
         }
         catch (const std::exception &e) {
+            last_tracking_state_ = ORB_SLAM3::Tracking::LOST;
+            publishTrackingState();
             RCLCPP_ERROR(
                 get_logger(),
                 "SLAM error: %s",
@@ -369,6 +410,10 @@ private:
     rclcpp::Publisher<
         std_msgs::msg::Float32>::SharedPtr scale_pub_;
 
+    rclcpp::Publisher<std_msgs::msg::String>::SharedPtr tracking_pub_;
+    rclcpp::TimerBase::SharedPtr tracking_timer_;
+    std::chrono::steady_clock::time_point last_image_time_{};
+
     nav_msgs::msg::Path path_;
     std::string local_frame_;
     bool publish_path_ = true;
@@ -381,7 +426,7 @@ private:
 
     size_t frame_count_ = 0;
     size_t image_count_ = 0;
-    int last_tracking_state_ = -1;
+    int last_tracking_state_ = ORB_SLAM3::Tracking::NO_IMAGES_YET;
 };
 
 int main(int argc, char **argv)
