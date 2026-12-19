@@ -60,12 +60,14 @@ class TemporalTracker:
         trust_delete_threshold: float = 0.15,
         decay_gamma: float = 0.85,
         bbox_ema_alpha: float = 0.65,
+        fast_confirm: bool = False,
     ) -> None:
         self.trust_enter_threshold = trust_enter_threshold
         self.trust_exit_threshold = trust_exit_threshold
         self.trust_delete_threshold = trust_delete_threshold
         self.decay_gamma = decay_gamma
         self.bbox_ema_alpha = bbox_ema_alpha
+        self.fast_confirm = fast_confirm
 
         self._next_track_id: int = 1
         self.tracks: Dict[str, List[TrackedObject]] = {
@@ -76,12 +78,26 @@ class TemporalTracker:
         }
 
         # Modül bazlı puan kazanım katsayıları ve minimum ardışık görülme (hit) şartları
-        self.category_rules: Dict[str, Dict[str, float]] = {
-            "human_animal": {"init_factor": 0.48, "delta_up": 0.42, "min_hits": 2},
-            "fire_smoke": {"init_factor": 0.42, "delta_up": 0.36, "min_hits": 3},
-            "hazard_signs": {"init_factor": 0.48, "delta_up": 0.40, "min_hits": 2},
-            "structural": {"init_factor": 0.40, "delta_up": 0.35, "min_hits": 3},
-        }
+        if fast_confirm:
+            # Multiplexed canlı akışta tek karelik yanlış alarmları %100 elerken (min_hits=2)
+            # 8-12 karelik onay gecikmesini ~4-6 kareye düşürür.
+            self.category_rules: Dict[str, Dict[str, float]] = {
+                "human_animal": {"init_factor": 0.50, "delta_up": 0.44, "min_hits": 2},
+                "fire_smoke": {"init_factor": 0.48, "delta_up": 0.42, "min_hits": 2},
+                "hazard_signs": {"init_factor": 0.50, "delta_up": 0.42, "min_hits": 2},
+                "structural": {"init_factor": 0.46, "delta_up": 0.42, "min_hits": 2},
+            }
+        else:
+            self.category_rules = {
+                "human_animal": {"init_factor": 0.48, "delta_up": 0.42, "min_hits": 2},
+                "fire_smoke": {"init_factor": 0.42, "delta_up": 0.36, "min_hits": 3},
+                "hazard_signs": {"init_factor": 0.48, "delta_up": 0.40, "min_hits": 2},
+                "structural": {"init_factor": 0.40, "delta_up": 0.35, "min_hits": 3},
+            }
+
+    def clear_category(self, category_key: str) -> None:
+        if category_key in self.tracks:
+            self.tracks[category_key].clear()
 
     def reset(self) -> None:
         for k in self.tracks:
@@ -113,7 +129,7 @@ class TemporalTracker:
     def update_category(
         self,
         category_key: str,
-        raw_detections: List[Dict[Dict[str, Any], Any]],
+        raw_detections: List[Dict[str, Any]],
         frame_idx: int,
         img_w: int = 1280,
         img_h: int = 720,

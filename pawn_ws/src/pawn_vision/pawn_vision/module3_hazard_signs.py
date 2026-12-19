@@ -16,6 +16,7 @@ Tanıdığı 6 Ana Sınıf:
 """
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -59,6 +60,9 @@ HAZARD_INFO = {
 
 
 def get_best_device() -> str:
+    override = os.environ.get("PAWN_VISION_DEVICE", "").strip().lower()
+    if override and override != "auto":
+        return override
     if torch.backends.mps.is_available():
         return "mps"
     if torch.cuda.is_available():
@@ -158,6 +162,7 @@ class HazardSignSARDetector:
         conf_threshold: float = 0.22,
         frame_bgr: np.ndarray | None = None,
         save_output: bool = True,
+        imgsz: int | None = None,
     ) -> Dict[str, Any]:
         img_path = Path(image_path)
         if frame_bgr is not None:
@@ -173,14 +178,17 @@ class HazardSignSARDetector:
         annotated = frame.copy() if save_output else frame
         detections_report: List[Dict[str, Any]] = []
 
-        results = self.model.predict(
-            source=frame,
-            conf=conf_threshold,
-            iou=0.40,
-            agnostic_nms=True,
-            device=self.device,
-            verbose=False,
-        )[0]
+        pred_kwargs: Dict[str, Any] = {
+            "source": frame,
+            "conf": conf_threshold,
+            "iou": 0.40,
+            "agnostic_nms": True,
+            "device": self.device,
+            "verbose": False,
+        }
+        if imgsz is not None and imgsz > 0:
+            pred_kwargs["imgsz"] = int(imgsz)
+        results = self.model.predict(**pred_kwargs)[0]
 
         if results.boxes is not None and len(results.boxes) > 0:
             boxes_xyxy = results.boxes.xyxy.cpu().numpy()
