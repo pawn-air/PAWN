@@ -12,6 +12,20 @@ const riskBadgeEl = h('span', { class: 'ros-pill muted' }, 'Risk: –');
 const hazardCountEl = h('span', { class: 'ros-pill' }, 'Hazards: 0');
 const metaEl = h('span', { class: 'muted small mono' }, '–');
 const activeBannerEl = h('div', { class: 'active-perception hidden' });
+const stageEl = h('div', { class: 'vision-stage' }, imgEl, fallbackEl);
+const btnFullEl = h('button', {
+  class: 'chip',
+  type: 'button',
+  title: 'Toggle Vision HUD fullscreen',
+  onclick: () => {
+    if (document.fullscreenElement === stageEl) document.exitFullscreen?.();
+    else stageEl.requestFullscreen?.();
+  },
+}, '⛶ Fullscreen');
+
+document.addEventListener('fullscreenchange', () => {
+  btnFullEl.textContent = document.fullscreenElement === stageEl ? '⛶ Exit' : '⛶ Fullscreen';
+});
 
 $('#pane-vision').replaceChildren(
   h('div', { class: 'ros-pane' },
@@ -20,12 +34,10 @@ $('#pane-vision').replaceChildren(
       hazardCountEl,
       h('span', { class: 'grow' }),
       metaEl,
+      btnFullEl,
     ),
     activeBannerEl,
-    h('div', { class: 'vision-stage' },
-      imgEl,
-      fallbackEl,
-    ),
+    stageEl,
   ),
 );
 
