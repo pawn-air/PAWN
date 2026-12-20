@@ -572,6 +572,17 @@ class HumanAnimalSARDetector:
                 continue
             if status_code == "KADRAJ_KIRPILMASI_BELIRSIZ" and conf < 0.52 and not confirmed_by_det:
                 continue
+            # "Enkaz altı" kritik (P1) bir karardır: yalnızca poz iskeletine dayanıyorsa ek kanıt iste.
+            # (Askıdaki kıyafet, raf/tezgâh dokusu gibi hayalet iskeletler boş odada alarm üretiyordu.)
+            if status_code == "ENKAZ_ALTI_KISMI_GORUNUM":
+                det_support = any(
+                    self._compute_iou(bbox, pb) > 0.30 and pconf >= 0.40
+                    for pb, pconf in det_person_candidates
+                )
+                if not det_support and conf < 0.60:
+                    continue
+                if (bw * bh) < (img_w * img_h * 0.004) and conf < 0.70:
+                    continue
 
             pose_human_boxes.append(bbox)
 
@@ -648,6 +659,10 @@ class HumanAnimalSARDetector:
                 label_text = "INSAN: YERDE YATIYOR (ISKELET KISMI)"
                 color = (0, 0, 255)
             else:
+                # İskeletsiz, yalnızca nesne modeline dayanan "enkaz altı": çok küçük veya
+                # orta güvenli kutular (tezgâh/raf dokusu) kritik alarm üretmesin.
+                if conf < 0.62 or (bw * bh) < (img_w * img_h * 0.004):
+                    continue
                 status_code = "ENKAZ_ALTI_KISMI_GORUNUM"
                 label_text = "INSAN: ENKAZ ALTI / KISMI GORUNUM"
                 color = (0, 140, 255)
