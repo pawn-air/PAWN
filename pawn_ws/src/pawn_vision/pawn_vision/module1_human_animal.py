@@ -63,7 +63,7 @@ def get_best_device() -> str:
 def resolve_weights_dir(preferred_dir: str = "weights") -> Path:
     """Modellerin weights/ veya models/ klasöründe olup olmadığını dinamik çözer."""
     p = Path(preferred_dir)
-    if (p / "yolo11n.pt").exists():
+    if (p / "yolo11s.pt").exists() or (p / "yolo11n.pt").exists():
         return p
     candidates = [
         Path(__file__).resolve().parent.parent / "weights",
@@ -74,7 +74,7 @@ def resolve_weights_dir(preferred_dir: str = "weights") -> Path:
         Path.home() / "Desktop/Machine Learning/models",
     ]
     for c in candidates:
-        if (c / "yolo11n.pt").exists():
+        if (c / "yolo11s.pt").exists() or (c / "yolo11n.pt").exists():
             return c
     return p
 
@@ -84,14 +84,25 @@ class HumanAnimalSARDetector:
         self.models_dir = resolve_weights_dir(models_dir)
         self.models_dir.mkdir(parents=True, exist_ok=True)
         self.device = get_best_device()
-        print(f"[BİLGİ] Modül 1 v2 (İnsan/Hayvan & Çok Açılı SAR) donanımı: {self.device.upper()}")
 
-        det_path = self.models_dir / "yolo11n.pt"
-        pose_path = self.models_dir / "yolo11n-pose.pt"
+        det_path = (
+            self.models_dir / "yolo11s.pt"
+            if (self.models_dir / "yolo11s.pt").exists()
+            else self.models_dir / "yolo11n.pt"
+        )
+        pose_path = (
+            self.models_dir / "yolo11s-pose.pt"
+            if (self.models_dir / "yolo11s-pose.pt").exists()
+            else self.models_dir / "yolo11n-pose.pt"
+        )
+        print(
+            f"[BİLGİ] Modül 1 v3 (İnsan/Hayvan & İç Mekan SAR) donanımı: {self.device.upper()} | "
+            f"Modeller: {det_path.name} + {pose_path.name}"
+        )
         if not det_path.exists():
-            raise FileNotFoundError(f"Model yolo11n.pt bulunamadı: {det_path}")
+            raise FileNotFoundError(f"Det modeli bulunamadı: {det_path}")
         if not pose_path.exists():
-            raise FileNotFoundError(f"Model yolo11n-pose.pt bulunamadı: {pose_path}")
+            raise FileNotFoundError(f"Pose modeli bulunamadı: {pose_path}")
 
         self.det_model = YOLO(str(det_path))
         self.pose_model = YOLO(str(pose_path))
@@ -296,68 +307,84 @@ class HumanAnimalSARDetector:
     def _run_rotated_pose_pass(
         self,
         frame: np.ndarray,
-        conf_threshold: float = 0.56,
+        conf_threshold: float = 0.45,
         imgsz: int | None = None,
     ) -> List[Tuple[List[float], float, np.ndarray, np.ndarray]]:
         """
         Tam yatay (90° yerde yatan) insanları yakalamak için görüntüyü 90° döndürüp tarar.
-        Ev içi mobilya/yastık/halıların insan sanılmasını önlemek için hem üst hem alt
-        gövde eklemlerinin (en az 7 eklem) yüksek güvenle görünmesini şart koşar.
+        Başın sol veya sağda olma ihtimaline karşı önce CCW, bulunamazsa CW yönünü kontrol eder;
+        mobilya/yastık/halıların insan sanılmasını önlemek için hem üst hem alt gövde eklemlerini şart koşar.
         """
         img_h, img_w = frame.shape[:2]
-        rot_ccw = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
-        pred_kwargs: Dict[str, Any] = {
-            "source": rot_ccw,
-            "conf": conf_threshold,
-            "device": self.device,
-            "verbose": False,
-        }
-        if imgsz is not None and imgsz > 0:
-            pred_kwargs["imgsz"] = int(imgsz)
-        res = self.pose_model.predict(**pred_kwargs)[0]
-
         recovered: List[Tuple[List[float], float, np.ndarray, np.ndarray]] = []
-        if res.boxes is None or len(res.boxes) == 0:
-            return recovered
+        pred_kw: Dict[str, Any] = {"conf": conf_threshold, "device": self.device, "verbose": False}
+        if imgsz is not None and imgsz > 0:
+            pred_kw["imgsz"] = imgsz
 
-        boxes_r = res.boxes.xyxy.cpu().numpy()
-        confs_r = res.boxes.conf.cpu().numpy()
-        kpts_xy_r = res.keypoints.xy.cpu().numpy()
-        kpts_conf_r = res.keypoints.conf.cpu().numpy()
-
-        for i in range(len(boxes_r)):
-            rx1, ry1, rx2, ry2 = [float(v) for v in boxes_r[i]]
-            ox1 = max(0.0, img_w - 1.0 - ry2)
-            oy1 = max(0.0, rx1)
-            ox2 = min(float(img_w), img_w - 1.0 - ry1)
-            oy2 = min(float(img_h), rx2)
-
-            bw = ox2 - ox1
-            bh = oy2 - oy1
-            # Sadece gerçekten yatay uzanan ve tüm odayı kaplamayan kutuları kabul et
-            if bw <= bh * 1.15 or (bw * bh) > (img_w * img_h * 0.55):
+        for rot_flag in (cv2.ROTATE_90_COUNTERCLOCKWISE, cv2.ROTATE_90_CLOCKWISE):
+            rot_img = cv2.rotate(frame, rot_flag)
+            res = self.pose_model.predict(source=rot_img, **pred_kw)[0]
+            if res.boxes is None or len(res.boxes) == 0:
                 continue
 
-            kc = kpts_conf_r[i]
-            vis = kc > 0.42
-            if int(np.sum(vis)) < 7:
-                continue
-            has_upper = bool(np.any(vis[0:7]))
-            has_lower = bool(np.any(vis[11:17]))
-            if not (has_upper and has_lower):
-                continue
+            boxes_r = res.boxes.xyxy.cpu().numpy()
+            confs_r = res.boxes.conf.cpu().numpy()
+            kpts_xy_r = res.keypoints.xy.cpu().numpy()
+            kpts_conf_r = res.keypoints.conf.cpu().numpy()
 
-            orig_kpts_xy = np.zeros_like(kpts_xy_r[i])
-            for k in range(len(kpts_xy_r[i])):
-                rkx, rky = float(kpts_xy_r[i][k][0]), float(kpts_xy_r[i][k][1])
-                if rkx == 0.0 and rky == 0.0:
+            for i in range(len(boxes_r)):
+                rx1, ry1, rx2, ry2 = [float(v) for v in boxes_r[i]]
+                if rot_flag == cv2.ROTATE_90_COUNTERCLOCKWISE:
+                    ox1 = max(0.0, img_w - 1.0 - ry2)
+                    oy1 = max(0.0, rx1)
+                    ox2 = min(float(img_w), img_w - 1.0 - ry1)
+                    oy2 = min(float(img_h), rx2)
+                else:
+                    ox1 = max(0.0, ry1)
+                    oy1 = max(0.0, img_h - 1.0 - rx2)
+                    ox2 = min(float(img_w), ry2)
+                    oy2 = min(float(img_h), img_h - 1.0 - rx1)
+
+                bw = ox2 - ox1
+                bh = oy2 - oy1
+                # Sadece gerçekten yatay uzanan ve tüm odayı kaplamayan kutuları kabul et
+                if bw <= bh * 1.12 or (bw * bh) > (img_w * img_h * 0.55):
                     continue
-                orig_kpts_xy[k][0] = img_w - 1.0 - rky
-                orig_kpts_xy[k][1] = rkx
 
-            recovered.append(
-                ([ox1, oy1, ox2, oy2], float(confs_r[i]), orig_kpts_xy, kc)
-            )
+                kc = kpts_conf_r[i]
+                vis = kc > 0.30
+                vis_n = int(np.sum(vis))
+                if vis_n < 5:
+                    continue
+                if float(confs_r[i]) < 0.42 and vis_n < 10:
+                    continue
+                has_upper = bool(np.any(vis[0:7]))
+                has_lower = bool(np.any(vis[11:17]))
+                if not (has_upper and has_lower):
+                    continue
+
+                eff_conf = float(confs_r[i])
+                if vis_n >= 10:
+                    eff_conf = max(eff_conf, min(0.72, eff_conf + 0.022 * vis_n))
+
+                orig_kpts_xy = np.zeros_like(kpts_xy_r[i])
+                for k in range(len(kpts_xy_r[i])):
+                    rkx, rky = float(kpts_xy_r[i][k][0]), float(kpts_xy_r[i][k][1])
+                    if rkx == 0.0 and rky == 0.0:
+                        continue
+                    if rot_flag == cv2.ROTATE_90_COUNTERCLOCKWISE:
+                        orig_kpts_xy[k][0] = img_w - 1.0 - rky
+                        orig_kpts_xy[k][1] = rkx
+                    else:
+                        orig_kpts_xy[k][0] = rky
+                        orig_kpts_xy[k][1] = img_h - 1.0 - rkx
+
+                recovered.append(
+                    ([ox1, oy1, ox2, oy2], eff_conf, orig_kpts_xy, kc)
+                )
+
+            if recovered:
+                break
 
         return recovered
 
@@ -392,7 +419,7 @@ class HumanAnimalSARDetector:
         self,
         image_path: str,
         output_dir: str = "outputs",
-        conf_threshold: float = 0.30,
+        conf_threshold: float = 0.32,
         frame_bgr: np.ndarray | None = None,
         save_output: bool = True,
         imgsz: int | None = None,
@@ -411,13 +438,11 @@ class HumanAnimalSARDetector:
         img_h, img_w = frame.shape[:2]
         annotated = frame.copy() if save_output else frame
         detections_report: List[Dict[str, Any]] = []
-        extra_pred: Dict[str, Any] = {}
-        if imgsz is not None and imgsz > 0:
-            extra_pred["imgsz"] = int(imgsz)
+        pred_extra: Dict[str, Any] = {"imgsz": int(imgsz)} if imgsz is not None and imgsz > 0 else {}
 
-        # 1. ADIM: Önce Nesne Tespiti (YOLOv11-det) ile İnsan, Hayvan ve İç Mekan Eşyalarını Tara
-        # (56: sandalye, 57: koltuk/kanepe, 58: saksı, 59: yatak, 60: yemek masası, 62: TV, 72: buzdolabı)
-        indoor_furniture_ids = {39, 56, 57, 58, 59, 60, 62, 72, 75}
+        # 1. ADIM: Nesne Tespiti (YOLOv11s-det) ile İnsan, Hayvan ve İç Mekan Eşyalarını Tara
+        # (39: şişe, 56: sandalye, 57: koltuk, 58: saksı, 59: yatak, 60: masa, 62: TV, 63: laptop, 66: klavye, 72: buzdolabı, 75: vazo)
+        indoor_furniture_ids = {39, 56, 57, 58, 59, 60, 62, 63, 66, 72, 75}
         target_classes = [0, 77] + list(ANIMAL_CLASS_IDS.keys()) + list(indoor_furniture_ids)
         det_results = self.det_model.predict(
             source=frame,
@@ -425,7 +450,7 @@ class HumanAnimalSARDetector:
             conf=conf_threshold,
             device=self.device,
             verbose=False,
-            **extra_pred,
+            **pred_extra,
         )[0]
 
         indoor_furniture_boxes: List[List[float]] = []
@@ -454,40 +479,30 @@ class HumanAnimalSARDetector:
                 elif cid == 0:
                     det_person_candidates.append((fbox, fconf))
 
-        # 2. ADIM: Standart (0°) + (Gerektiğinde) Rotasyonlu (90°) Pose Tespiti
+        # 2. ADIM: Standart (0°) + Rotasyonlu (90°) Pose Tespiti
         pose_results = self.pose_model.predict(
-            source=frame,
-            conf=conf_threshold,
-            device=self.device,
-            verbose=False,
-            **extra_pred,
+            source=frame, conf=conf_threshold, device=self.device, verbose=False, **pred_extra
         )[0]
 
         candidates: List[Tuple[List[float], float, np.ndarray, np.ndarray]] = []
+        raw_pose_boxes_and_core_kpts: List[Tuple[List[float], int]] = []
         if pose_results.boxes is not None and len(pose_results.boxes) > 0:
             boxes_xyxy = pose_results.boxes.xyxy.cpu().numpy()
             confs = pose_results.boxes.conf.cpu().numpy()
             kpts_xy = pose_results.keypoints.xy.cpu().numpy()
             kpts_conf = pose_results.keypoints.conf.cpu().numpy()
             for i in range(len(boxes_xyxy)):
-                candidates.append(
-                    ([float(v) for v in boxes_xyxy[i]], float(confs[i]), kpts_xy[i], kpts_conf[i])
-                )
+                b_i = [float(v) for v in boxes_xyxy[i]]
+                kc_i = kpts_conf[i]
+                # Gövde/baş/kalça/bacak ana eklemleri (bilek/el parmağı hariç: 0..6 ve 11..16)
+                core_vis = int(np.sum(kc_i[0:7] > 0.36)) + int(np.sum(kc_i[11:17] > 0.36))
+                raw_pose_boxes_and_core_kpts.append((b_i, core_vis))
+                candidates.append((b_i, float(confs[i]), kpts_xy[i], kc_i))
 
-        run_rotated = not fast_stream
-        if fast_stream and det_person_candidates:
-            # Canlı akışta 90° rotasyonlu 3. YOLO geçişini yalnızca yatay/eşleşmemiş insan adayı varsa çalıştır
-            for pbox, _ in det_person_candidates:
-                pw = max(1.0, pbox[2] - pbox[0])
-                ph = max(1.0, pbox[3] - pbox[1])
-                matched_pose = any(self._compute_iou(pbox, cb) > 0.35 for cb, _, _, _ in candidates)
-                if not matched_pose or (pw / ph) >= 0.95:
-                    run_rotated = True
-                    break
-
+        run_rot = (not fast_stream) or (len(candidates) == 0 and len(det_person_candidates) > 0)
         rot_candidates = (
-            self._run_rotated_pose_pass(frame, conf_threshold=0.56, imgsz=imgsz)
-            if run_rotated
+            self._run_rotated_pose_pass(frame, conf_threshold=0.45, imgsz=imgsz)
+            if run_rot
             else []
         )
         for rc_box, rc_conf, rc_kxy, rc_kconf in rot_candidates:
@@ -530,6 +545,13 @@ class HumanAnimalSARDetector:
                 continue
 
             vis_kpts = int(np.sum(kconf > 0.38))
+            core_kpts = int(np.sum(kconf[0:7] > 0.38)) + int(np.sum(kconf[11:17] > 0.38))
+            edge_info = self.check_edge_proximity(bbox, img_w, img_h)
+            # Kameraya çok yakın sokulan tek bir çıplak el/kolun (>%8 ekran alanı, baş/omuz/kalça/bacak yok)
+            # 'yerde yatan' veya 'enkaz altı' kazazede sanılmasını engelle!
+            if edge_info["is_edge_truncated"] and (bw * bh) > (img_w * img_h * 0.08) and core_kpts < 2:
+                continue
+
             confirmed_by_det = any(
                 self._compute_iou(bbox, pb) > 0.30 and pconf >= 0.48
                 for pb, pconf in det_person_candidates
@@ -540,6 +562,8 @@ class HumanAnimalSARDetector:
                 continue
             if conf < 0.52 and vis_kpts < 5 and not confirmed_by_det:
                 continue
+            if core_kpts == 0 and vis_kpts < 4:
+                continue
 
             status_code, label_text, torso_angle, vis_parts = self._analyze_human_posture(
                 bbox, kxy, kconf, img_h, img_w
@@ -549,7 +573,6 @@ class HumanAnimalSARDetector:
             if status_code == "KADRAJ_KIRPILMASI_BELIRSIZ" and conf < 0.52 and not confirmed_by_det:
                 continue
 
-            edge_info = self.check_edge_proximity(bbox, img_w, img_h)
             pose_human_boxes.append(bbox)
 
             cx = int((bbox[0] + bbox[2]) / 2)
@@ -604,6 +627,15 @@ class HumanAnimalSARDetector:
                 continue
 
             edge_info = self.check_edge_proximity(bbox, img_w, img_h)
+            # Yakın çekim kamera önü el/parmak filtresi: Ekranın >%8'ini kaplayan kenara yapışık büyük bir
+            # kutuda Pose modeli hiç baş/omuz/gövde/kalça eklemi bulamadıysa kazazede olarak raporlama!
+            best_core = max(
+                (ck for pbox, ck in raw_pose_boxes_and_core_kpts if self._compute_iou(bbox, pbox) > 0.25),
+                default=0,
+            )
+            if edge_info["is_edge_truncated"] and (bw * bh) > (img_w * img_h * 0.08) and best_core < 2:
+                continue
+
             cx = int((bbox[0] + bbox[2]) / 2)
             cy = int((bbox[1] + bbox[3]) / 2)
 

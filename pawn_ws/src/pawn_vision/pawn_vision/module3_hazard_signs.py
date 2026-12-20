@@ -119,22 +119,32 @@ class HazardSignSARDetector:
         h_img, w_img = frame_bgr.shape[:2]
         x1, y1 = max(0, int(bbox[0])), max(0, int(bbox[1]))
         x2, y2 = min(w_img, int(bbox[2])), min(h_img, int(bbox[3]))
+        bw, bh = x2 - x1, y2 - y1
+        if bw < 20 or bh < 20:
+            return False
+        # Çok aşırı ince-uzun şeritleri (çakmak gövdesi, kalem, kablo kanalı) ele
+        aspect = max(bw, bh) / max(1.0, float(min(bw, bh)))
+        if aspect > 2.45 and conf < 0.78:
+            return False
         crop = frame_bgr[y1:y2, x1:x2]
         if crop.size == 0:
             return False
 
-        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-        total_px = float(crop.shape[0] * crop.shape[1])
+        # Çözünürlükten bağımsız doğrulama (480p, 1080p ve 300-DPI A4 görüntülerde aynı kenar yoğunluğu)
+        norm_crop = cv2.resize(crop, (128, 128), interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(norm_crop, cv2.COLOR_BGR2HSV)
+        total_px = float(128 * 128)
 
-        # 1. Uyarı Sarısı / Turuncusu / Kırmızısı / ANSI Radyasyon Moru
+        # 1. Gerçek Uyarı Sarısı / Turuncusu / Kırmızısı / ANSI Radyasyon Moru
+        # (Koyu kahverengi ahşap ve paslı demir tonları S>=95, V>=115 şartıyla %100 elenir!)
         mask_yellow_orange = cv2.inRange(
-            hsv, np.array([5, 60, 60], dtype=np.uint8), np.array([40, 255, 255], dtype=np.uint8)
+            hsv, np.array([7, 95, 120], dtype=np.uint8), np.array([39, 255, 255], dtype=np.uint8)
         )
         mask_red1 = cv2.inRange(
-            hsv, np.array([0, 65, 55], dtype=np.uint8), np.array([10, 255, 255], dtype=np.uint8)
+            hsv, np.array([0, 95, 105], dtype=np.uint8), np.array([10, 255, 255], dtype=np.uint8)
         )
         mask_red2 = cv2.inRange(
-            hsv, np.array([140, 60, 55], dtype=np.uint8), np.array([180, 255, 255], dtype=np.uint8)
+            hsv, np.array([140, 85, 95], dtype=np.uint8), np.array([180, 255, 255], dtype=np.uint8)
         )
         warn_px = (
             np.count_nonzero(mask_yellow_orange)
@@ -142,15 +152,15 @@ class HazardSignSARDetector:
             + np.count_nonzero(mask_red2)
         )
         warn_ratio = float(warn_px) / total_px
-        if warn_ratio < 0.06:
+        if warn_ratio < 0.065:
             return False
 
-        # 2. Piktogram / Sembol Kontrast ve Kenar Yoğunluğu Doğrulaması
-        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        # 2. Piktogram / Sembol Kontrast ve Kenar Yoğunluğu Doğrulaması (128x128 ölçeğinde)
+        gray = cv2.cvtColor(norm_crop, cv2.COLOR_BGR2GRAY)
         gray_std = float(np.std(gray))
         edges = cv2.Canny(gray, 60, 160)
         edge_ratio = float(np.count_nonzero(edges)) / total_px
-        if gray_std < 18.0 or edge_ratio < 0.035:
+        if gray_std < 18.0 or edge_ratio < 0.028:
             return False
 
         return True
@@ -159,7 +169,7 @@ class HazardSignSARDetector:
         self,
         image_path: str,
         output_dir: str = "outputs",
-        conf_threshold: float = 0.22,
+        conf_threshold: float = 0.45,
         frame_bgr: np.ndarray | None = None,
         save_output: bool = True,
         imgsz: int | None = None,
@@ -178,28 +188,43 @@ class HazardSignSARDetector:
         annotated = frame.copy() if save_output else frame
         detections_report: List[Dict[str, Any]] = []
 
-        pred_kwargs: Dict[str, Any] = {
+        pred_kw: Dict[str, Any] = {
             "source": frame,
             "conf": conf_threshold,
-            "iou": 0.40,
+            "iou": 0.45,
             "agnostic_nms": True,
             "device": self.device,
             "verbose": False,
         }
         if imgsz is not None and imgsz > 0:
-            pred_kwargs["imgsz"] = int(imgsz)
-        results = self.model.predict(**pred_kwargs)[0]
+            pred_kw["imgsz"] = imgsz
+        results = self.model.predict(**pred_kw)[0]
 
         if results.boxes is not None and len(results.boxes) > 0:
             boxes_xyxy = results.boxes.xyxy.cpu().numpy()
             confs = results.boxes.conf.cpu().numpy()
             cls_ids = results.boxes.cls.cpu().numpy().astype(int)
 
+            kept_boxes: List[List[float]] = []
             for i in range(len(boxes_xyxy)):
                 bbox = [float(v) for v in boxes_xyxy[i]]
                 conf = float(confs[i])
                 if not self._verify_hazard_sign_visuals(frame, bbox, conf):
                     continue
+                # Aynı dikdörtgen plakanın içindeki alt-üçgen için mükerrer iç içe kutuyu engelle
+                is_nested = False
+                b_area = max(1.0, (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]))
+                for kb in kept_boxes:
+                    ix1, iy1 = max(bbox[0], kb[0]), max(bbox[1], kb[1])
+                    ix2, iy2 = min(bbox[2], kb[2]), min(bbox[3], kb[3])
+                    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+                    k_area = max(1.0, (kb[2] - kb[0]) * (kb[3] - kb[1]))
+                    if inter / min(b_area, k_area) > 0.45:
+                        is_nested = True
+                        break
+                if is_nested:
+                    continue
+                kept_boxes.append(bbox)
                 cls_id = int(cls_ids[i])
                 cls_name = self.model.names.get(cls_id, "unknown")
 

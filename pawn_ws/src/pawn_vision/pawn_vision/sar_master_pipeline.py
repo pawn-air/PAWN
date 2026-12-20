@@ -141,11 +141,10 @@ class SARMasterPerceptionEngine:
         for c_det in rep4["detections"]:
             cb = c_det["bbox_xyxy"]
             inside_fg = any(self._box_inside_ratio(cb, fgb) > 0.30 for fgb in fg_boxes)
-            is_linear_crack = c_det.get("class_name") == "crack"
-            inside_furn = is_linear_crack and any(
-                self._box_inside_ratio(cb, fb) > 0.30 for fb in furniture_boxes
+            inside_furn = any(
+                self._box_inside_ratio(cb, fb) > 0.35 for fb in furniture_boxes
             )
-            if inside_fg or (inside_furn and c_det["confidence"] < 0.78):
+            if inside_fg or (inside_furn and c_det["confidence"] < 0.85):
                 continue
             valid_cracks.append(c_det)
             max_valid_severity = max(max_valid_severity, c_det["severity_score_100"])

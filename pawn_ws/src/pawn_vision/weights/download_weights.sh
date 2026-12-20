@@ -2,13 +2,14 @@
 # ==============================================================================
 # PAWN VISION - Deep Learning Model Weights Sync & Downloader
 # ==============================================================================
-# This script manages and synchronizes the 6 trained YOLOv11 model weights:
-#   1. yolo11n.pt                  (Human & Indoor Pets Detection)
-#   2. yolo11n-pose.pt             (17-Keypoint Victim Pose Estimation)
-#   3. fire_smoke_yolo.pt          (D-Fire Flame & Smoke Detection)
-#   4. hazard_signs_yolo11n.pt     (ISO 7010 & GHS 19 Hazard Signs, mAP50: 99.0%)
-#   5. crack_seg_yolo.pt           (Linear Crack Instance Segmentation)
-#   6. heavy_structural_yolo11n.pt (Structural Spalling, Rebar & Brick Failure v4)
+# This script manages and synchronizes the 6 V3 (indoor, YOLOv11s) model weights:
+#   1. yolo11s.pt                  (Human & Indoor Pets Detection, COCO pretrained)
+#   2. yolo11s-pose.pt             (17-Keypoint Victim Pose Estimation, COCO pretrained)
+#   3. fire_smoke_yolo.pt          (Indoor Fire/Smoke, YOLOv11s, mAP50: 0.906)
+#   4. hazard_signs_yolo11n.pt     (Hazard Signs, legacy name - content is YOLOv11s, mAP50: 0.991 synthetic val)
+#   5. crack_seg_yolo.pt           (Indoor Crack Segmentation, YOLOv11s-seg, mask mAP50: 0.659)
+#   6. heavy_structural_yolo11n.pt (Spalling/Rebar/Brick, legacy name - content is YOLOv11s, mAP50: 0.561)
+# Module 1 falls back to yolo11n.pt / yolo11n-pose.pt when the 's' weights are absent.
 # ==============================================================================
 
 set -e
@@ -16,7 +17,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECKSUM_FILE="${SCRIPT_DIR}/checksums.sha256"
 LOCAL_TRAIN_DIR="/Users/nijatmukhtarov/Desktop/Machine Learning/models"
-RELEASE_URL="https://github.com/pawn-air/PAWN/releases/download/v1.0-weights"
+RELEASE_URL="https://github.com/pawn-air/PAWN/releases/download/v3.0-weights"
 
 FORCE=false
 if [[ "$1" == "--force" || "$1" == "-f" ]]; then
@@ -29,8 +30,8 @@ MODELS=(
     "fire_smoke_yolo.pt"
     "hazard_signs_yolo11n.pt"
     "heavy_structural_yolo11n.pt"
-    "yolo11n-pose.pt"
-    "yolo11n.pt"
+    "yolo11s-pose.pt"
+    "yolo11s.pt"
 )
 
 echo "========================================================================"
@@ -53,12 +54,12 @@ get_sha256() {
 # Function to get expected checksum (Embedded official weights SHA-256)
 get_expected_sha256() {
     case "$1" in
-        "crack_seg_yolo.pt")           echo "cce8b30758621622a03119677709d172f2ec1a2f0452279bda37732fcffb00af" ;;
-        "fire_smoke_yolo.pt")          echo "ac0a10257b2bc1f20c9d957f8adeeb61dd6140322fc19d0b4a116cb491776d16" ;;
-        "hazard_signs_yolo11n.pt")     echo "6a5079094fd45165ea03de2561b91bd944b27d108a94df125f793486e9331419" ;;
-        "heavy_structural_yolo11n.pt") echo "18bf797fb24d38a9b26a4e6b3fb9ad3182fb2b4b56a6677fb41575a760a1d2a4" ;;
-        "yolo11n-pose.pt")             echo "869e83fcdffdc7371fa4e34cd8e51c838cc729571d1635e5141e3075e9319dc0" ;;
-        "yolo11n.pt")                  echo "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1" ;;
+        "crack_seg_yolo.pt")            echo "ea59703f3a479318f01ab7c1f61f020ce68b0f38219a7a3ad2d56d641b19f7a1" ;;
+        "fire_smoke_yolo.pt")           echo "087f3461f5dd4d415edbea3ee2cad30f4013ceadc8be9a90e21008d891607dc8" ;;
+        "hazard_signs_yolo11n.pt")      echo "2d61ed80f5aa7b07772d26ba0ee4c3a642433286ef3e5faf0e09f166ca358191" ;;
+        "heavy_structural_yolo11n.pt")  echo "cbafdc0db74dbc7708782943855e3cebefccabea09b603d7568a48e223d1a298" ;;
+        "yolo11s.pt")                   echo "85a76fe86dd8afe384648546b56a7a78580c7cb7b404fc595f97969322d502d5" ;;
+        "yolo11s-pose.pt")              echo "1060bda4a27012060eca246f9b2adeea22eabb045a1e58f8d229be29b7ebc2ba" ;;
         *)                             echo "" ;;
     esac
 }

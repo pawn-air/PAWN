@@ -117,51 +117,51 @@ class StructuralCrackSARDetector:
         if crop.size == 0:
             return False
 
-        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-        total_px = float(crop.shape[0] * crop.shape[1])
-        area_ratio = total_px / max(1.0, float(w_img * h_img))
+        raw_px = float(crop.shape[0] * crop.shape[1])
+        area_ratio = raw_px / max(1.0, float(w_img * h_img))
         is_small = area_ratio < 0.020  # Lokalize küçük hasar kontrolü
+
+        # Çözünürlükten bağımsız materyal & pürüzlülük analizi (160x160 standart ölçek)
+        norm_crop = cv2.resize(crop, (160, 160), interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(norm_crop, cv2.COLOR_BGR2HSV)
+        gray_c = cv2.cvtColor(norm_crop, cv2.COLOR_BGR2GRAY)
+        total_px = float(160 * 160)
 
         if cname == "duvar_gocugu_tugla":
             # Kiremit / Kızıl-Turuncu Tuğla HSV aralığı
             brick_mask = cv2.inRange(
                 hsv,
-                np.array([0, 35, 30], dtype=np.uint8),
+                np.array([0, 42, 35], dtype=np.uint8),
                 np.array([22, 255, 240], dtype=np.uint8),
             )
             brick_ratio = float(np.count_nonzero(brick_mask)) / total_px
-            edges = cv2.Canny(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), 70, 180)
+            edges = cv2.Canny(gray_c, 70, 180)
             edge_ratio = float(np.count_nonzero(edges)) / total_px
             min_brick = 0.08 if is_small else 0.12
-            min_edge = 0.09 if is_small else 0.14
+            min_edge = 0.075 if is_small else 0.105
             return brick_ratio >= min_brick and edge_ratio >= min_edge
 
         if cname == "aciga_cikmis_kolon_demiri":
-            # Paslı metal dokusu ve yüksek pürüzlülük kontrolü
-            rust_mask = cv2.inRange(
-                hsv,
-                np.array([0, 25, 20], dtype=np.uint8),
-                np.array([28, 255, 210], dtype=np.uint8),
-            )
-            edges = cv2.Canny(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), 70, 180)
-            rust_ratio = float(np.count_nonzero(rust_mask)) / total_px
+            # Kapalı mekan deprem hasarında donatı demiri hem paslı hem de koyu gri nervürlü çelik olabilir!
+            edges = cv2.Canny(gray_c, 65, 175)
             edge_ratio = float(np.count_nonzero(edges)) / total_px
-            min_rust = 0.025 if is_small else 0.045
-            min_edge = 0.08 if is_small else 0.12
-            return rust_ratio >= min_rust and edge_ratio >= min_edge
+            gray_std = float(np.std(gray_c))
+            min_edge = 0.055 if is_small else 0.075
+            return edge_ratio >= min_edge and gray_std >= 20.0
 
         if cname == "beton_dokulmesi_spalling":
-            # Kırık beton/sıva oyuğu doğrulaması: Pürüzlü kenar dokusu
-            edges = cv2.Canny(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), 60, 160)
+            # Kırık beton/sıva oyuğu doğrulaması: Pürüzlü kırık kenar ve derinlik kontrastı
+            edges = cv2.Canny(gray_c, 55, 155)
             edge_ratio = float(np.count_nonzero(edges)) / total_px
-            min_edge = 0.06 if is_small else 0.09
-            return edge_ratio >= min_edge
+            gray_std = float(np.std(gray_c))
+            min_edge = 0.048 if is_small else 0.068
+            return edge_ratio >= min_edge and gray_std >= 16.0
 
         return True
 
     @staticmethod
     def _verify_crack_fissure_physics(
-        gray_img: np.ndarray, bin_mask: np.ndarray, bbox: List[float]
+        gray_img: np.ndarray, bin_mask: np.ndarray, bbox: List[float], conf: float = 0.30
     ) -> Tuple[bool, float, float]:
         """
         Çizgisel çatlak adayının gerçekten duvar/kolon içine çökmüş karanlık ve
@@ -178,8 +178,10 @@ class StructuralCrackSARDetector:
              zikzaklıdır (`cdev >= 1.80` veya çok derin karanlık yarık `ddrop >= 38.0`).
         """
         h_full, w_full = bin_mask.shape[:2]
-        res_scale = max(0.45, min(1.25, math.hypot(w_full, h_full) / 1200.0))
+        # Çözünürlük ölçeği (Referans 1280x853 diyagonal = 1538 px; 480p'den 4K/300-DPI A4'e kadar tam ölçekleme)
+        res_scale = max(0.42, min(3.50, math.hypot(w_full, h_full) / 1538.0))
         pad = max(8, int(round(16 * res_scale)))
+
         x0 = max(0, int(bbox[0]) - pad)
         y0 = max(0, int(bbox[1]) - pad)
         x1 = min(w_full, int(bbox[2]) + pad)
@@ -196,18 +198,26 @@ class StructuralCrackSARDetector:
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_rad, k_rad))
         dilated = cv2.dilate(roi_mask, kernel, iterations=1)
         ring_mask = (dilated > 0) & (roi_mask == 0)
-        if np.count_nonzero(ring_mask) < max(8, int(round(15 * res_scale))):
+        if np.count_nonzero(ring_mask) < min_px:
             return False, 0.0, 0.0
 
         core_mean = float(np.mean(roi_gray[roi_mask > 0]))
         ring_mean = float(np.mean(roi_gray[ring_mask]))
-        ddrop = ring_mean - core_mean
+        raw_ddrop = ring_mean - core_mean
+
+        # Düşük ışık ve hareket bulanıklığında lokal kontrast düşmesini telafi et (parlak saçaklarda <0 kalır)
+        if raw_ddrop > 2.5:
+            clahe_roi = cv2.createCLAHE(clipLimit=2.4, tileGridSize=(4, 4)).apply(roi_gray)
+            c_drop = float(np.mean(clahe_roi[ring_mask])) - float(np.mean(clahe_roi[roi_mask > 0]))
+            ddrop = max(raw_ddrop, c_drop * 0.78)
+        else:
+            ddrop = raw_ddrop
 
         dx = float(np.max(xs) - np.min(xs))
         dy = float(np.max(ys) - np.min(ys))
         if dx >= dy:
             uniq_x = np.unique(xs)
-            if len(uniq_x) >= 6:
+            if len(uniq_x) >= 5:
                 med_y = np.array([np.median(ys[xs == ux]) for ux in uniq_x], dtype=np.float32)
                 poly = np.poly1d(np.polyfit(uniq_x.astype(np.float32), med_y, 1))
                 cdev = float(np.mean(np.abs(med_y - poly(uniq_x))))
@@ -215,25 +225,27 @@ class StructuralCrackSARDetector:
                 cdev = 0.0
         else:
             uniq_y = np.unique(ys)
-            if len(uniq_y) >= 6:
+            if len(uniq_y) >= 5:
                 med_x = np.array([np.median(xs[ys == uy]) for uy in uniq_y], dtype=np.float32)
                 poly = np.poly1d(np.polyfit(uniq_y.astype(np.float32), med_x, 1))
                 cdev = float(np.mean(np.abs(med_x - poly(uniq_y))))
             else:
                 cdev = 0.0
 
-        cdev_min_mid = 3.0 * min(1.0, res_scale)
-        cdev_min_low = 1.80 * min(1.0, res_scale)
-        if ddrop < 12.0:
-            return False, round(ddrop, 2), round(cdev, 2)
+        # Çözünürlükten bağımsız normalize sapma (480p'de gerçek çatlakların elenmesini önler)
+        cdev_norm = cdev / res_scale
 
-        if ddrop < 19.5 and cdev < cdev_min_mid:
-            return False, round(ddrop, 2), round(cdev, 2)
+        min_ddrop = 4.2 if conf >= 0.60 else 7.5
+        if ddrop < min_ddrop:
+            return False, round(ddrop, 2), round(cdev_norm, 2)
 
-        if cdev < cdev_min_low and ddrop < 38.0:
-            return False, round(ddrop, 2), round(cdev, 2)
+        if conf < 0.60 and ddrop < 14.5 and cdev_norm < 2.2:
+            return False, round(ddrop, 2), round(cdev_norm, 2)
 
-        return True, round(ddrop, 2), round(cdev, 2)
+        if cdev_norm < (1.25 if conf >= 0.60 else 1.55) and ddrop < 34.0:
+            return False, round(ddrop, 2), round(cdev_norm, 2)
+
+        return True, round(ddrop, 2), round(cdev_norm, 2)
 
     @staticmethod
     def _analyze_crack_geometry(
@@ -320,7 +332,7 @@ class StructuralCrackSARDetector:
         self,
         image_path: str,
         output_dir: str = "outputs",
-        conf_threshold: float = 0.25,
+        conf_threshold: float = 0.28,
         frame_bgr: np.ndarray | None = None,
         save_output: bool = True,
         imgsz: int | None = None,
@@ -338,13 +350,9 @@ class StructuralCrackSARDetector:
 
         img_h, img_w = frame.shape[:2]
         img_diag = math.hypot(img_w, img_h)
-        annotated = frame.copy() if save_output else None
-        mask_overlay: np.ndarray | None = frame.copy() if save_output else None
-        crack_contours_draw: List[Tuple[Any, Tuple[int, int, int]]] = []
+        annotated = frame.copy()
+        mask_overlay = frame.copy()
         detections_report: List[Dict[str, Any]] = []
-        extra_pred: Dict[str, Any] = {}
-        if imgsz is not None and imgsz > 0:
-            extra_pred["imgsz"] = int(imgsz)
 
         max_room_severity = 0.0
 
@@ -357,42 +365,22 @@ class StructuralCrackSARDetector:
         )
         neutral_indoor_frame = cv2.cvtColor(clahe_gray, cv2.COLOR_GRAY2BGR)
 
-        if fast_stream:
-            # Canlı video akışında çift geçiş + retina_masks maliyetini yarıya indirmek için
-            # renk + CLAHE kontrast harmanlı tek geçiş kullanılır.
-            blended_stream_frame = cv2.addWeighted(frame, 0.55, neutral_indoor_frame, 0.45, 0)
-            results_list = [
-                self.crack_model.predict(
-                    source=blended_stream_frame,
-                    conf=min(conf_threshold, 0.23),
-                    iou=0.45,
-                    retina_masks=False,
-                    device=self.device,
-                    verbose=False,
-                    **extra_pred,
-                )[0]
-            ]
-        else:
-            results_list = [
-                self.crack_model.predict(
-                    source=frame,
-                    conf=conf_threshold,
-                    iou=0.45,
-                    retina_masks=True,
-                    device=self.device,
-                    verbose=False,
-                    **extra_pred,
-                )[0],
-                self.crack_model.predict(
-                    source=neutral_indoor_frame,
-                    conf=0.22,
-                    iou=0.45,
-                    retina_masks=True,
-                    device=self.device,
-                    verbose=False,
-                    **extra_pred,
-                )[0],
-            ]
+        seg_kw: Dict[str, Any] = {
+            "iou": 0.45,
+            "retina_masks": not fast_stream,
+            "device": self.device,
+            "verbose": False,
+        }
+        if imgsz is not None and imgsz > 0:
+            seg_kw["imgsz"] = imgsz
+
+        results_list = [
+            self.crack_model.predict(source=frame, conf=conf_threshold, **seg_kw)[0]
+        ]
+        if not fast_stream:
+            results_list.append(
+                self.crack_model.predict(source=neutral_indoor_frame, conf=max(0.24, conf_threshold - 0.03), **seg_kw)[0]
+            )
 
         seen_crack_boxes: List[List[float]] = []
         for results in results_list:
@@ -452,14 +440,15 @@ class StructuralCrackSARDetector:
                 # V2 Fiziksel Yarık Doğrulaması: Halı saçaklarını, parke yansımalarını ve
                 # cetvel gibi dümdüz kapı eşiği/mobilya dikişi çizgilerini ele!
                 is_real_fissure, ddrop, cdev = self._verify_crack_fissure_physics(
-                    gray_raw, bin_mask, bbox
+                    gray_raw, bin_mask, bbox, conf=conf
                 )
                 if not is_real_fissure:
                     continue
 
                 geom = self._analyze_crack_geometry(bin_mask, img_diag, bbox)
                 # İç mekan filtre 1: Gerçek çizgisel çatlak ince ve uzundur; kalın cisimleri (avize kolu, vantilatör kanadı, yastık köşesi vb.) ele
-                if geom["max_width_px"] / max(1.0, geom["length_px"]) > 0.22 or geom["max_width_px"] > 42.5:
+                max_allowed_crack_w = 45.0 * max(1.0, img_diag / 1538.0)
+                if geom["max_width_px"] / max(1.0, geom["length_px"]) > 0.24 or geom["max_width_px"] > max_allowed_crack_w:
                     continue
                 # İç mekan filtre 2: Alt süpürgelik / dolap tabanı gölgesi (zemine bitişik yatay köşe gölgesi)
                 if bbox[3] > img_h * 0.88 and geom["angle_deg"] < 26.0 and geom["length_ratio"] < 0.15:
@@ -474,15 +463,11 @@ class StructuralCrackSARDetector:
                     cy = int((bbox[1] + bbox[3]) / 2)
 
                 mask_bool = bin_mask > 0
-                if mask_overlay is None:
-                    mask_overlay = frame.copy()
                 mask_overlay[mask_bool] = color
                 contours, _ = cv2.findContours(
                     bin_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
                 )
-                crack_contours_draw.append((contours, color))
-                if annotated is not None:
-                    cv2.drawContours(annotated, contours, -1, color, 2, cv2.LINE_AA)
+                cv2.drawContours(annotated, contours, -1, color, 2, cv2.LINE_AA)
 
                 full_label = f"{geom['label']} | Skor:{geom['severity_score']:.0f}/100 ({conf:.0%})"
                 detections_report.append(
@@ -512,17 +497,19 @@ class StructuralCrackSARDetector:
                     }
                 )
 
-        # 2. KATMAN: Ağır Yapısal Hasar Modeli (Beton Dökülmesi, Kolon Demiri, Duvar Göçüğü)
+        # 2. KATMAN: Ağır Yapısal Hasar Modeli (Beton Dökülmesi, Kolon Demiri, Duvar Göçüğü - YOLOv11s)
         if self.heavy_model is not None:
-            heavy_res = self.heavy_model.predict(
-                source=frame,
-                conf=0.28,
-                iou=0.40,
-                agnostic_nms=True,
-                device=self.device,
-                verbose=False,
-                **extra_pred,
-            )[0]
+            heavy_kw: Dict[str, Any] = {
+                "source": frame,
+                "conf": 0.33,
+                "iou": 0.42,
+                "agnostic_nms": True,
+                "device": self.device,
+                "verbose": False,
+            }
+            if imgsz is not None and imgsz > 0:
+                heavy_kw["imgsz"] = imgsz
+            heavy_res = self.heavy_model.predict(**heavy_kw)[0]
 
             if heavy_res.boxes is not None and len(heavy_res.boxes) > 0:
                 h_boxes = heavy_res.boxes.xyxy.cpu().numpy()
@@ -597,29 +584,23 @@ class StructuralCrackSARDetector:
                         }
                     )
 
-        mask_only_canvas: np.ndarray | None = None
-        if annotated is not None and mask_overlay is not None:
-            annotated = cv2.addWeighted(mask_overlay, 0.45, annotated, 0.55, 0)
-            mask_only_canvas = annotated.copy()
+        annotated = cv2.addWeighted(mask_overlay, 0.45, annotated, 0.55, 0)
+        mask_only_canvas = annotated.copy()
 
-            for det in detections_report:
-                bbox = det["bbox_xyxy"]
-                pin = det["slam_pin_2d"]
-                sev = det["severity_score_100"]
-                col = (
-                    (0, 0, 255)
-                    if sev >= 52.0
-                    else (0, 140, 255)
-                    if sev >= 28.0
-                    else (0, 215, 255)
-                )
-                self._draw_box(
-                    annotated, bbox, det["description"], (pin["cx"], pin["cy"]), col
-                )
-        elif mask_overlay is not None:
-            mask_only_canvas = cv2.addWeighted(mask_overlay, 0.45, frame, 0.55, 0)
-            for contours, color in crack_contours_draw:
-                cv2.drawContours(mask_only_canvas, contours, -1, color, 2, cv2.LINE_AA)
+        for det in detections_report:
+            bbox = det["bbox_xyxy"]
+            pin = det["slam_pin_2d"]
+            sev = det["severity_score_100"]
+            col = (
+                (0, 0, 255)
+                if sev >= 52.0
+                else (0, 140, 255)
+                if sev >= 28.0
+                else (0, 215, 255)
+            )
+            self._draw_box(
+                annotated, bbox, det["description"], (pin["cx"], pin["cy"]), col
+            )
 
         if max_room_severity >= 52.0:
             room_integrity = "KRITIK_TEHLIKE_ODA_COKEBILIR"
@@ -638,18 +619,17 @@ class StructuralCrackSARDetector:
             banner_txt = "ODA SAGLAMLIGI: GUVENLI (Yapisal Catlak Yok)"
             banner_col = (0, 150, 0)
 
-        if annotated is not None:
-            cv2.rectangle(annotated, (0, 0), (img_w, 42), banner_col, -1)
-            cv2.putText(
-                annotated,
-                banner_txt,
-                (14, 28),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.68,
-                (255, 255, 255),
-                2,
-                cv2.LINE_AA,
-            )
+        cv2.rectangle(annotated, (0, 0), (img_w, 42), banner_col, -1)
+        cv2.putText(
+            annotated,
+            banner_txt,
+            (14, 28),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.68,
+            (255, 255, 255),
+            2,
+            cv2.LINE_AA,
+        )
 
         out_dir = Path(output_dir)
         out_img_path = out_dir / f"sar_crack_{img_path.name}"
