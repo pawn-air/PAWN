@@ -24,6 +24,11 @@ import numpy as np
 import torch
 from ultralytics import YOLO
 
+try:
+    from pawn_vision.weights_locator import find_weight, weight_search_dirs
+except ImportError:  # modül klasöründen bağımsız çalıştırma
+    from weights_locator import find_weight, weight_search_dirs
+
 
 def get_best_device() -> str:
     override = os.environ.get("PAWN_VISION_DEVICE", "").strip().lower()
@@ -42,6 +47,9 @@ def resolve_model_file(filename_or_path: str) -> Path:
     if p.exists():
         return p
     name = p.name
+    found = find_weight(name)
+    if found is not None:
+        return found
     candidates = [
         Path(__file__).resolve().parent.parent / "weights" / name,
         Path(__file__).resolve().parent.parent / "models" / name,

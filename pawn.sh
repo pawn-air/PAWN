@@ -14,7 +14,8 @@
 #                             --redo       cloud: compute again even if ~/pawn_clouds has it
 # Anything of the form key:=value is passed to pawn_bringup, e.g.
 #   ./pawn.sh enable_autopilot:=true
-#   ./pawn.sh enable_vision:=true        (vision needs torch; off by default)
+#   ./pawn.sh enable_vision:=false       (vision is on when python3 has torch + ultralytics;
+#                                         its weights are downloaded once and checksum-verified)
 # Env: PAWN_GCS_PORT (default 8080), PAWN_GCS_ARGS (extra GCS args, e.g. "--no-browser").
 # Ctrl+C stops everything this script started.
 
@@ -166,7 +167,26 @@ if [ "$MODE" != replay ]; then
 fi
 
 # --- ROS stack -------------------------------------------------------------
-LAUNCH_ARGS=(rviz:="$RVIZ" enable_vision:=false gcs_url:="$GCS_URL")
+# --- vision ----------------------------------------------------------------
+# On when the ROS Python has torch + ultralytics; otherwise off with a hint (GCS HUD then waits forever).
+VISION=false
+VISION_WEIGHTS="$WS/src/pawn_vision/weights"
+if [[ " $* " == *" enable_vision:=false "* ]]; then
+  :
+elif python3 -c "import torch, ultralytics" >/dev/null 2>&1; then
+  mkdir -p "$WS/log"
+  if bash "$VISION_WEIGHTS/download_weights.sh" >"$WS/log/vision_weights.log" 2>&1; then
+    VISION=true
+    export PAWN_VISION_WEIGHTS="$VISION_WEIGHTS"
+  else
+    say "vision OFF: model weights could not be fetched, see $WS/log/vision_weights.log"
+  fi
+else
+  say "vision OFF: python3 has no torch/ultralytics. Install: pip install -r $WS/src/pawn_vision/requirements.txt"
+fi
+[ "$VISION" = true ] && say "vision ON (weights: $VISION_WEIGHTS)"
+
+LAUNCH_ARGS=(rviz:="$RVIZ" enable_vision:="$VISION" gcs_url:="$GCS_URL")
 if [ "$MODE" = replay ]; then
   LAUNCH_ARGS+=(session:="$SESSION")
   [ -n "$FLIGHT" ] && LAUNCH_ARGS+=(flight:="$FLIGHT")

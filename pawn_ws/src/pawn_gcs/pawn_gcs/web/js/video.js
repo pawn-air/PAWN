@@ -4,7 +4,7 @@ import { $, on, selId } from './core.js';
 const vcv = $('#video'), hudImg = $('#videoHud'), msg = $('#videoMsg'), modeBtn = $('#btnVideoMode');
 const vctx = vcv.getContext('2d');
 const RAW_MSG = 'No video — connect to a Tello';
-const HUD_MSG = 'Waiting for ROS Vision HUD...';
+const HUD_MSG = 'Waiting for ROS Vision HUD... (no frames yet: check that ./pawn.sh printed "vision ON")';
 
 let vws = null, vid = null, lastFrameT = 0, frames = [], latency = null;
 let mode = 'raw'; // 'raw' | 'hud'
