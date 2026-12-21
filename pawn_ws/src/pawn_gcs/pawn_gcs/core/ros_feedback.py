@@ -60,3 +60,26 @@ class RosFeedbackStore:
     def all_states(self) -> dict[str, dict[str, Any]]:
         with self._lock:
             return {k: copy.deepcopy(v) for k, v in self._states.items()}
+
+    def record_autonomy_result(
+        self,
+        drone_id: str,
+        action: str,
+        success: bool,
+        message: str,
+        ts: float | None = None,
+    ) -> dict[str, Any]:
+        action = validate_autonomy_action(action)
+        stamp = time.time() if ts is None else float(ts)
+        entry = {
+            "action": action,
+            "success": bool(success),
+            "message": str(message),
+            "t": stamp,
+        }
+        with self._lock:
+            cur = dict(self._states.get(drone_id, {}))
+            cur["last_autonomy_result"] = copy.deepcopy(entry)
+            cur["updated_at"] = stamp
+            self._states[drone_id] = cur
+        return copy.deepcopy(entry)

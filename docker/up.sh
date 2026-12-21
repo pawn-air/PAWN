@@ -5,6 +5,7 @@ repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 compose_files=(-f compose.yaml -f compose.tello.yaml)
 bridge=false
+autopilot=false
 build_only=false
 offline=false
 
@@ -26,7 +27,7 @@ HELP
             exit 0
             ;;
         --bridge) bridge=true ;;
-        --autopilot) compose_files+=(-f compose.autopilot.yaml) ;;
+        --autopilot) autopilot=true ;;
         --gpu) compose_files+=(-f compose.nvidia.yaml) ;;
         --tello) ;;
         --build-only) build_only=true ;;
@@ -52,8 +53,11 @@ services=()
 if "$bridge"; then
     export PAWN_ROS_DOMAIN_ID="${PAWN_ROS_DOMAIN_ID:-42}"
     compose_files+=(-f compose.bridge.yaml -f compose.tello-bridge.yaml)
+    if "$autopilot"; then
+        compose_files+=(--profile autopilot)
+    fi
 else
-    if (( ${#compose_files[@]} > 4 )); then
+    if (( ${#compose_files[@]} > 4 )) || "$autopilot"; then
         printf '%s\n' 'Use --bridge for the ROS services (--gpu, --autopilot).' >&2
         exit 2
     fi

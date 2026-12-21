@@ -18,7 +18,24 @@ Tello Wi-Fi'ında internet olmadığından imajları önce internet varken `--bu
 ./docker/up.sh --bridge --offline
 ```
 
-SLAM, GCS'deki drone'un (ör. `tello1`) kalibrasyonunu `pawn_ws/src/pawn_slam/config/` içinden kendisi seçer. Köprü ve SLAM GCS'ye `http://127.0.0.1:8081` üzerinden erişir; ROS servisleri varsayılan olarak domain 42 kullanır. Tüm servisler repo içindeki yerel `pawn_ws/src/*` dizinlerinden derlenir. `ros-core` imajı ORB-SLAM3'ü `pawn_ws/src/pawn_slam/scripts/build_orbslam3.sh` ile derler (ilk seferde uzun sürer); paralel derleme işi sayısı `PAWN_BUILD_JOBS` ile ayarlanabilir (varsayılan `2`; her ORB-SLAM3 dosyası ~2 GB RAM ister). `--tello` eski komutlarla uyum için kabul edilir, bir şey değiştirmez.
+SLAM, GCS'deki drone'un (ör. `tello1`) kalibrasyonunu `pawn_ws/src/pawn_slam/config/` içinden kendisi seçer. Köprü ve SLAM GCS'ye `http://127.0.0.1:8081` üzerinden erişir. Köprü, ROS Core, Vision ve `--autopilot` ile eklenen Autopilot, Fast DDS için Linux host ağını ve paylaşımlı belleğini kullanır. Ortak ROS domain değeri varsayılan olarak `42` olup `PAWN_ROS_DOMAIN_ID` ile değiştirilebilir. Tüm servisler repo içindeki yerel `pawn_ws/src/*` dizinlerinden derlenir. `ros-core` imajı ORB-SLAM3'ü `pawn_ws/src/pawn_slam/scripts/build_orbslam3.sh` ile derler (ilk seferde uzun sürer); paralel derleme işi sayısı `PAWN_BUILD_JOBS` ile ayarlanabilir (varsayılan `2`; her ORB-SLAM3 dosyası ~2 GB RAM ister). `--tello` eski komutlarla uyum için kabul edilir, bir şey değiştirmez.
+
+Canlı ROS servisleri [fastdds-tello.xml](fastdds-tello.xml) profilini Compose üzerinden yükler. Profil, yaklaşık 2 MiB boyutundaki 960×720 BGR karelerinin aktarımı için katılımcı başına 16 MiB paylaşımlı bellek ayırır. Mevcut imajlarla bu profili devreye almak için `./docker/up.sh --bridge --offline` çalıştır.
+
+Canlı modda her servisin gördüğü ROS düğümlerini kontrol et:
+
+```bash
+for service in bridge ros-core vision; do
+    docker exec "pawn-tello-${service}-1" pawn-ros-entrypoint ros2 node list --no-daemon --spin-time 2
+done
+```
+
+GCS'de video açıldığında aşağıdaki komutları ayrı terminallerde çalıştır. Her ikisinde de düzenli kare akışını gördükten sonra `Ctrl+C` ile ölçümü durdur.
+
+```bash
+docker exec -it pawn-tello-ros-core-1 pawn-ros-entrypoint ros2 topic hz /drone_1/camera/image_raw
+docker exec -it pawn-tello-vision-1 pawn-ros-entrypoint ros2 topic hz /drone_1/camera/image_raw
+```
 
 ## Köprü ve autopilot ortam değişkenleri
 

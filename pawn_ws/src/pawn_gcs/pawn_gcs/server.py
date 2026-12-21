@@ -144,6 +144,23 @@ def create_app(cfg: AppConfig) -> FastAPI:
         node(drone)
         return gcs.ros_feedback.get_state(drone)
 
+    @api.post("/api/drones/{drone}/autonomy/result")
+    def post_autonomy_result(drone: str, body: dict = Body(...)):
+        node(drone)
+        action = str(body.get("action", "")).strip()
+        success = bool(body.get("success", False))
+        message = str(body.get("message", "")).strip()
+        try:
+            entry = gcs.ros_feedback.record_autonomy_result(drone, action, success, message)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        gcs.bus.publish("autonomy_result", {"drone": drone, **entry})
+        gcs.bus.publish("ros_state", {"drone": drone, **gcs.ros_feedback.get_state(drone)})
+        level = "success" if entry["success"] else "warn"
+        detail = entry["message"] or ("OK" if entry["success"] else "rejected")
+        gcs.bus.event(f"Autonomy {entry['action']}: {detail}", level, drone=drone)
+        return {"ok": True, **entry}
+
     @api.post("/api/drones/{drone}/autonomy/{action}")
     def post_autonomy_action(drone: str, action: str):
         node(drone)

@@ -1,11 +1,37 @@
+# Fast DDS uses shared memory when participants share the host network.
+x-tello-ros: &tello-ros
+  network_mode: host
+  ipc: host
+  configs:
+    - source: fastdds-tello
+      target: /etc/fastdds-tello.xml
+  environment: &tello-env
+    ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-42}"
+    FASTRTPS_DEFAULT_PROFILES_FILE: /etc/fastdds-tello.xml
+
+configs:
+  fastdds-tello:
+    file: ./docker/fastdds-tello.xml
+
 services:
   bridge:
-    network_mode: host
+    <<: *tello-ros
     environment:
+      <<: *tello-env
       PAWN_GCS_URL: "${PAWN_GCS_URL:-http://127.0.0.1:8081}"
 
   ros-core:
     # pawn_slam reaches the live GCS on the host network, like the bridge
-    network_mode: host
+    <<: *tello-ros
     environment:
+      <<: *tello-env
       PAWN_GCS_URL: "${PAWN_GCS_URL:-http://127.0.0.1:8081}"
+
+  vision: *tello-ros
+
+  autopilot:
+    <<: *tello-ros
+    profiles: [autopilot]
+    extends:
+      file: compose.autopilot.yaml
+      service: autopilot
