@@ -7,7 +7,7 @@ let pending = null;
 let loadedForDrone = null;
 
 const imgEl = h('img', { class: 'vision-hud-img hidden', alt: 'ROS Vision HUD' });
-const fallbackEl = h('div', { class: 'vision-fallback' }, 'Waiting for ROS Vision HUD...');
+const fallbackEl = h('div', { class: 'vision-fallback' }, 'Waiting for ROS Vision HUD... (no frames yet: check that ./pawn.sh printed "vision ON")');
 const riskBadgeEl = h('span', { class: 'ros-pill muted' }, 'Risk: –');
 const hazardCountEl = h('span', { class: 'ros-pill' }, 'Hazards: 0');
 const metaEl = h('span', { class: 'muted small mono' }, '–');
@@ -115,7 +115,7 @@ function formatActivePerception(raw) {
   return `Active Perception: ${txt}`;
 }
 
-function showFallback(msg = 'Waiting for ROS Vision HUD...') {
+function showFallback(msg = 'Waiting for ROS Vision HUD... (no frames yet: check that ./pawn.sh printed "vision ON")') {
   imgEl.classList.add('hidden');
   fallbackEl.textContent = msg;
   fallbackEl.classList.remove('hidden');
@@ -184,7 +184,7 @@ imgEl.addEventListener('load', () => {
 imgEl.addEventListener('error', () => {
   loading = false;
   const cur = selId();
-  if (loadedForDrone !== cur) showFallback('Waiting for ROS Vision HUD...');
+  if (loadedForDrone !== cur) showFallback('Waiting for ROS Vision HUD... (no frames yet: check that ./pawn.sh printed "vision ON")');
   if (pending && pending.id === cur) {
     const next = pending;
     pending = null;
@@ -200,7 +200,7 @@ function refreshForSelection() {
   const id = selId();
   loadedForDrone = null;
   pending = null;
-  showFallback('Waiting for ROS Vision HUD...');
+  showFallback('Waiting for ROS Vision HUD... (no frames yet: check that ./pawn.sh printed "vision ON")');
   renderMeta();
   if (id) loadHud(id, latestSeq[id] ?? Date.now());
 }

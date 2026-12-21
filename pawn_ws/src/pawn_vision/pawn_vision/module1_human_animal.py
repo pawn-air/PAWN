@@ -27,6 +27,11 @@ import numpy as np
 import torch
 from ultralytics import YOLO
 
+try:
+    from pawn_vision.weights_locator import find_weight, weight_search_dirs
+except ImportError:  # modül klasöründen bağımsız çalıştırma
+    from weights_locator import find_weight, weight_search_dirs
+
 ANIMAL_CLASS_IDS = {
     14: "Kus (Bird)",
     15: "Kedi (Cat)",
@@ -65,6 +70,9 @@ def resolve_weights_dir(preferred_dir: str = "weights") -> Path:
     p = Path(preferred_dir)
     if (p / "yolo11s.pt").exists() or (p / "yolo11n.pt").exists():
         return p
+    for c in weight_search_dirs():
+        if (c / "yolo11s.pt").exists() or (c / "yolo11n.pt").exists():
+            return c
     candidates = [
         Path(__file__).resolve().parent.parent / "weights",
         Path(__file__).resolve().parent.parent / "models",

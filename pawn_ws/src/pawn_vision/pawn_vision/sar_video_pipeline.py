@@ -340,7 +340,9 @@ class SARVideoPipeline:
         for c_det in raw_cracks:
             cb = c_det["bbox_xyxy"]
             inside_fg = any(self._box_inside_ratio(cb, fgb) > 0.25 for fgb in fg_boxes)
-            inside_furn = any(
+            # Mobilya kutusu içinde yalnızca ince çatlaklar elenir; ağır hasar tespitleri korunur
+            is_linear_crack = c_det.get("class_name") == "crack"
+            inside_furn = is_linear_crack and any(
                 self._box_inside_ratio(cb, fb) > 0.35 for fb in self._last_furniture_boxes
             )
             if inside_fg or (inside_furn and c_det.get("confidence", 0.5) < 0.85):
