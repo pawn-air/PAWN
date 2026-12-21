@@ -14,9 +14,11 @@
 #                             --redo       cloud: compute again even if ~/pawn_clouds has it
 # Anything of the form key:=value is passed to pawn_bringup, e.g.
 #   ./pawn.sh enable_autopilot:=true
-#   ./pawn.sh enable_vision:=false       (vision is on when python3 has torch + ultralytics;
+#   ./pawn.sh enable_vision:=false       (vision is on when python3 has torch + ultralytics, or the venv
+#                                         PAWN_VISION_VENV (default ~/.venvs/pawn-vision) has them;
 #                                         its weights are downloaded once and checksum-verified)
-# Env: PAWN_GCS_PORT (default 8080), PAWN_GCS_ARGS (extra GCS args, e.g. "--no-browser").
+# Env: PAWN_GCS_PORT (default 8080), PAWN_GCS_ARGS (extra GCS args, e.g. "--no-browser"),
+#      PAWN_VISION_VENV (a venv made with --system-site-packages holding torch + ultralytics).
 # Ctrl+C stops everything this script started.
 
 set -eo pipefail
@@ -39,7 +41,7 @@ while [[ "${1:-}" == --* ]]; do
     --no-build) BUILD=0 ;;
     --no-rviz) RVIZ=false ;;
     --redo) REDO=1 ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see ./pawn.sh --help)" ;;
   esac
   shift
@@ -169,11 +171,18 @@ fi
 # --- ROS stack -------------------------------------------------------------
 # --- vision ----------------------------------------------------------------
 # On when the ROS Python has torch + ultralytics; otherwise off with a hint (GCS HUD then waits forever).
+# torch + ultralytics may live in a venv made with --system-site-packages (apt OpenCV and numpy 1.x stay):
+# its site-packages go on PYTHONPATH of the ROS launch only, so the GCS keeps its own packages.
 VISION=false
 VISION_WEIGHTS="$WS/src/pawn_vision/weights"
+VISION_VENV="${PAWN_VISION_VENV:-$HOME/.venvs/pawn-vision}"
+ROS_PYTHONPATH="$PYTHONPATH"
+for site in "$VISION_VENV"/lib/python3*/site-packages; do
+  [ -d "$site" ] && ROS_PYTHONPATH="$site${PYTHONPATH:+:$PYTHONPATH}"
+done
 if [[ " $* " == *" enable_vision:=false "* ]]; then
   :
-elif python3 -c "import torch, ultralytics" >/dev/null 2>&1; then
+elif PYTHONPATH="$ROS_PYTHONPATH" python3 -c "import torch, ultralytics" >/dev/null 2>&1; then
   mkdir -p "$WS/log"
   if bash "$VISION_WEIGHTS/download_weights.sh" >"$WS/log/vision_weights.log" 2>&1; then
     VISION=true
@@ -182,7 +191,7 @@ elif python3 -c "import torch, ultralytics" >/dev/null 2>&1; then
     say "vision OFF: model weights could not be fetched, see $WS/log/vision_weights.log"
   fi
 else
-  say "vision OFF: python3 has no torch/ultralytics. Install: pip install -r $WS/src/pawn_vision/requirements.txt"
+  say "vision OFF: no torch/ultralytics in python3 or $VISION_VENV"
 fi
 [ "$VISION" = true ] && say "vision ON (weights: $VISION_WEIGHTS)"
 
@@ -194,4 +203,4 @@ fi
 LAUNCH_ARGS+=("$@")   # user key:=value last, so they win
 
 say "ros2 launch pawn_bringup bringup.launch.py ${LAUNCH_ARGS[*]}"
-ros2 launch pawn_bringup bringup.launch.py "${LAUNCH_ARGS[@]}" || true   # foreground: Ctrl+C reaches it directly
+PYTHONPATH="$ROS_PYTHONPATH" ros2 launch pawn_bringup bringup.launch.py "${LAUNCH_ARGS[@]}" || true   # foreground: Ctrl+C reaches it directly
