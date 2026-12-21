@@ -17,7 +17,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECKSUM_FILE="${SCRIPT_DIR}/checksums.sha256"
 LOCAL_TRAIN_DIR="/Users/nijatmukhtarov/Desktop/Machine Learning/models"
-RELEASE_URL="https://github.com/pawn-air/PAWN/releases/download/v3.0-weights"
+RELEASE_URL="https://github.com/pawn-air/PAWN/releases/download/v3.1-weights"
 
 FORCE=false
 if [[ "$1" == "--force" || "$1" == "-f" ]]; then
@@ -57,7 +57,7 @@ get_expected_sha256() {
         "crack_seg_yolo.pt")            echo "ea59703f3a479318f01ab7c1f61f020ce68b0f38219a7a3ad2d56d641b19f7a1" ;;
         "fire_smoke_yolo.pt")           echo "087f3461f5dd4d415edbea3ee2cad30f4013ceadc8be9a90e21008d891607dc8" ;;
         "hazard_signs_yolo11n.pt")      echo "2d61ed80f5aa7b07772d26ba0ee4c3a642433286ef3e5faf0e09f166ca358191" ;;
-        "heavy_structural_yolo11n.pt")  echo "cbafdc0db74dbc7708782943855e3cebefccabea09b603d7568a48e223d1a298" ;;
+        "heavy_structural_yolo11n.pt")  echo "a7377adb8d4c2f718ca34889d1e0a842b35b608a85b2bde303729f77e97931f0" ;;
         "yolo11s.pt")                   echo "85a76fe86dd8afe384648546b56a7a78580c7cb7b404fc595f97969322d502d5" ;;
         "yolo11s-pose.pt")              echo "1060bda4a27012060eca246f9b2adeea22eabb045a1e58f8d229be29b7ebc2ba" ;;
         *)                             echo "" ;;
