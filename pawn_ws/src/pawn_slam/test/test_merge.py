@@ -24,3 +24,32 @@ def test_merge_then_densify(tmp_path):
     lo, hi = np.array([-1.5, -3.0, 0.0]), np.array([6.0, 3.0, 3.0])         # the room
     assert len(xyz) > 500 and rgb is not None
     assert np.median(np.abs(xyz[:, None, :] - [lo, hi]).min(axis=(1, 2))) < 0.15
+
+
+def test_fixed_scale_takes_the_biggest_map_in_metres():
+    from pawn_slam.common.transforms import Pose
+    from pawn_slam.tracking.base import TrackResult, TrackState
+    ahead = Pose(np.eye(3), np.array([0.1, -0.2, 0.5]))            # optical frame: right, down, ahead
+    res = [TrackResult(0.0, TrackState.OK, Pose(np.eye(3), np.zeros(3)), map_id=0),
+           TrackResult(0.1, TrackState.OK, ahead, map_id=1),
+           TrackResult(0.2, TrackState.OK, ahead, map_id=1),
+           TrackResult(0.3, TrackState.LOST, None, map_id=1)]
+    mid, poses = densify.fixed_scale_poses(res, 2.0)
+    assert mid == 1 and sorted(poses) == [0.1, 0.2]
+    assert np.allclose(poses[0.1].t, [1.0, -0.2, 0.4])            # 2 x (ahead 0.5, left -0.1, up 0.2)
+    assert np.allclose(poses[0.1].R @ [0, 0, 1], [1, 0, 0])        # the camera looks along world x
+    assert densify.fixed_scale_poses([], 2.0) == (-1, {})
+
+
+def test_densify_with_fixed_scale(tmp_path):
+    """No telemetry used: with M right (the reference tracker's unit is 0.24 m here) the synthetic room comes out where
+    it is. M far off puts the scene outside plane_sweep's 0.7-12 m and gives no points."""
+    src = "synthetic:forward_back"
+    merge.run([src], tmp_path, tracker="reference", step=4)
+    assert densify.main([src, "-o", str(tmp_path / "dense"), "--track", str(tmp_path / "run1" / "track"),
+                         "--fixed-scale", "0.24", "--spacing", "0.8", "--scale", "0.25", "--min-views", "1",
+                         "--voxel", "0.05"]) == 0
+    xyz, rgb = read_ply(tmp_path / "dense" / "dense.ply")
+    assert len(xyz) > 200 and rgb is not None
+    lo, hi = np.array([-1.5, -3.0, 0.0]), np.array([6.0, 3.0, 3.0])         # the room, less exact than fused
+    assert np.median(np.abs(xyz[:, None, :] - [lo, hi]).min(axis=(1, 2))) < 0.4

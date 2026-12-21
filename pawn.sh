@@ -4,9 +4,14 @@
 #   ./pawn.sh                     real Tello (connect to TELLO-XXXX Wi-Fi first, then Connect in the GCS)
 #   ./pawn.sh replay <session> [flight]
 #                                 replay a recording, no GCS (name from pawn_ws/src/pawn_gcs/recordings or a path)
+#   ./pawn.sh cloud [session] [flight]
+#                                 dense coloured point cloud of a recording, opened in Rerun. Default: the newest
+#                                 recording and its last flight; no flight in it (carried by hand): fixed scale
+#                                 (PAWN_FIXED_SCALE, default 2 m per SLAM unit). Kept in ~/pawn_clouds/<name>/.
 #
 # Options (before the mode):  --no-build   skip colcon build
 #                             --no-rviz    no RViz window
+#                             --redo       cloud: compute again even if ~/pawn_clouds has it
 # Anything of the form key:=value is passed to pawn_bringup, e.g.
 #   ./pawn.sh enable_autopilot:=true
 #   ./pawn.sh enable_vision:=true        (vision needs torch; off by default)
@@ -27,11 +32,13 @@ die() { echo -e "\033[1;31m[pawn]\033[0m $*" >&2; exit 1; }
 
 BUILD=1
 RVIZ=true
+REDO=0
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --no-build) BUILD=0 ;;
     --no-rviz) RVIZ=false ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --redo) REDO=1 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see ./pawn.sh --help)" ;;
   esac
   shift
@@ -46,8 +53,13 @@ case "${1:-}" in
     [[ -n "${1:-}" && "$1" != *:=* ]] || die "usage: ./pawn.sh replay <session> [flight]"
     SESSION="$1"; shift
     [[ "${1:-}" =~ ^[0-9]+$ ]] && { FLIGHT="$1"; shift; } ;;
+  cloud)
+    MODE=cloud; shift
+    [[ -n "${1:-}" && ! "${1}" =~ ^[0-9]+$ ]] && { SESSION="$1"; shift; }
+    [[ "${1:-}" =~ ^[0-9]+$ ]] && { FLIGHT="$1"; shift; }
+    [ $# -eq 0 ] || die "usage: ./pawn.sh cloud [session] [flight]" ;;
   ""|*:=*) ;;
-  *) die "unknown mode '$1' (real | replay <session> [flight])" ;;
+  *) die "unknown mode '$1' (real | replay <session> [flight] | cloud [session] [flight])" ;;
 esac
 for a in "$@"; do [[ "$a" == *:=* ]] || die "unexpected argument '$a' (expected key:=value)"; done
 
@@ -67,10 +79,62 @@ fi
 source "$WS/install/setup.bash"
 
 # --- session path ----------------------------------------------------------
-if [ "$MODE" = replay ]; then
+if [ "$MODE" = cloud ] && [ -z "$SESSION" ]; then
+  # the newest recording with a video, by its start time in meta.json
+  SESSION="$(python3 - "$RECORDINGS" <<'EOF'
+import json, sys
+from pathlib import Path
+def start(d):
+    try:
+        return float(json.loads((d / "meta.json").read_text("utf-8"))["start"])
+    except Exception:
+        return d.stat().st_mtime
+runs = [d for d in Path(sys.argv[1]).iterdir() if (d / "video.mp4").exists()]
+print(max(runs, key=start) if runs else "")
+EOF
+)"
+  [ -n "$SESSION" ] || die "no recording with a video in $RECORDINGS"
+fi
+if [ "$MODE" = replay ] || [ "$MODE" = cloud ]; then
   if [ -d "$SESSION" ]; then SESSION="$(cd "$SESSION" && pwd)"
   elif [ -d "$RECORDINGS/$SESSION" ]; then SESSION="$RECORDINGS/$SESSION"
   else die "session '$SESSION' not found. Available:\n$(ls "$RECORDINGS")"; fi
+fi
+
+# --- cloud: densify + Rerun ------------------------------------------------
+if [ "$MODE" = cloud ]; then
+  RERUN="${PAWN_RERUN:-$HOME/.venvs/pawn-viz/bin/rerun}"
+  [ -x "$RERUN" ] || die "Rerun not found at $RERUN (set PAWN_RERUN)"
+  NAME="$(basename "$SESSION")"
+  python3 - "$SESSION/video.mp4" <<'EOF' || die "$NAME: video.mp4 cannot be read yet. Still recording? Stop REC in the GCS first."
+import sys, cv2
+c = cv2.VideoCapture(sys.argv[1])
+sys.exit(0 if c.isOpened() and c.get(cv2.CAP_PROP_FRAME_COUNT) > 0 else 1)
+EOF
+  FLIGHTS="$(python3 -c 'import sys; from pawn_slam.offline.session import Session; print(len(Session(sys.argv[1]).flights()))' "$SESSION")"
+  DENSE_ARGS=()
+  if [ -n "$FLIGHT" ]; then
+    [ "$FLIGHT" -ge 1 ] && [ "$FLIGHT" -le "$FLIGHTS" ] || die "$NAME has $FLIGHTS flight(s), not $FLIGHT"
+    DENSE_ARGS=(--flight "$FLIGHT"); OUT="$HOME/pawn_clouds/${NAME}_flight$FLIGHT"
+  elif [ "$FLIGHTS" -gt 0 ]; then
+    DENSE_ARGS=(--flight "$FLIGHTS"); OUT="$HOME/pawn_clouds/${NAME}_flight$FLIGHTS"
+    say "$NAME: $FLIGHTS flight(s), taking the last one (./pawn.sh cloud $NAME <n> for another)"
+  else
+    SCALE="${PAWN_FIXED_SCALE:-2}"
+    DENSE_ARGS=(--fixed-scale "$SCALE"); OUT="$HOME/pawn_clouds/${NAME}_hand"
+    say "$NAME: no flight in it (carried by hand?): fixed scale, 1 SLAM unit = $SCALE m"
+  fi
+  if [ "$REDO" = 1 ] || [ ! -f "$OUT/dense.ply" ] || [ "$SESSION/video.mp4" -nt "$OUT/dense.ply" ]; then
+    say "densify -> $OUT  (a minute or two)"
+    python3 -m pawn_slam.offline.densify "$SESSION" -o "$OUT" "${DENSE_ARGS[@]}" || die "densify failed"
+  else
+    say "already computed: $OUT/dense.ply  (--redo to compute again)"
+  fi
+  POINTS="$(grep -a -m1 '^element vertex' "$OUT/dense.ply" | awk '{print $3}')"
+  [ "${POINTS:-0}" -gt 0 ] || die "$NAME: the cloud is empty: the camera hardly moved sideways or forward (turning on the spot gives no depth). See $OUT/dense.png"
+  PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  say "opening Rerun: $OUT/dense.ply  (close the window to finish)"
+  exec "$RERUN" --port "$PORT" "$OUT/dense.ply"
 fi
 
 # --- cleanup on exit -------------------------------------------------------

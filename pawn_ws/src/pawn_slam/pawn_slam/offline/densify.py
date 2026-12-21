@@ -2,9 +2,16 @@
 
     python3 -m pawn_slam.offline.densify ../pawn_gcs/recordings/<session> --flight 1 -o /tmp/dense
     python3 -m pawn_slam.offline.densify <source> -o /tmp/dense --track /tmp/fused/track      # reuse a run
+    python3 -m pawn_slam.offline.densify <session> -o /tmp/dense --fixed-scale 2      # carried by hand, no flight
 
 Tracks and fuses the run like fuse.py (refined poses), measures a depth map every ``--spacing`` metres of flight from
-the images around it and keeps what several depth maps agree on. Offline only: about half a second per depth map. Writes ``dense.ply`` (x, y, z in the run's world, metres, with the image's colours), ``dense.png`` (views
+the images around it and keeps what several depth maps agree on.
+
+``--fixed-scale M`` is for recordings without usable telemetry (the drone carried by hand: no takeoff, so no velocity
+or height): the telemetry fusion is skipped and the tracker's poses are used as they are, 1 map unit = M metres. Only
+the map with the most poses is used, its x axis is the camera's view at the start of that map, z up from the camera.
+ORB-SLAM3 starts a map with the median distance to the scene as 1 unit, so M is about how far the camera was from what
+it saw at the start (2 in a room). Distances are only as right as that guess. Offline only: about half a second per depth map. Writes ``dense.ply`` (x, y, z in the run's world, metres, with the image's colours), ``dense.png`` (views
 from above and from the side) and ``depth.jpg`` (some images with their depth)."""
 from __future__ import annotations
 
@@ -18,12 +25,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from ..common.align import Sim3
 from ..common.camera_model import PinholeCamera
+from ..common.transforms import Pose
 from ..mapping.cloud import crowded, voxel_downsample, write_ply
 from ..mapping.dense import DepthMap, Undistorter, View, consistent, plane_sweep, points
-from ..tracking.base import TrackState, read_results
+from ..tracking.base import TrackResult, TrackState, read_results
 from . import fuse
-from .track import TRACKERS, build_parser, config_path
+from .track import TRACKERS, build_parser, config_path, track
 from .track import _source as open_source
 
 
@@ -38,6 +47,7 @@ class DenseSummary:
 
 IMAGE_STEP = 0.1        # m between the images loaded
 BASELINE = 0.3          # m: neighbours are about 1 to 4 times this far away. Less measures distant walls badly.
+CAM_TO_WORLD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])  # optical (x right, y down, z ahead) -> x ahead, y left, z up
 
 
 def choose(t: np.ndarray, p: np.ndarray, R: np.ndarray, spacing: float, max_turn_deg: float = 10.0) -> list[int]:
@@ -58,14 +68,50 @@ def neighbours(k: int, p: np.ndarray, R: np.ndarray, spacing: float = BASELINE, 
     return list(ok[np.argsort(np.abs(d[ok] - 2.2 * spacing))][:n])
 
 
+def fixed_scale_poses(results: list[TrackResult], scale: float) -> tuple[int, dict[float, Pose]]:
+    """T_world_cam of the map with the most OK poses, ``scale`` metres per map unit, in x ahead / y left / z up axes
+    of that map's frame (the camera's at its start). Returns (map id, poses); (-1, {}) without any OK pose."""
+    ok = [r for r in results if r.state is TrackState.OK and r.T_map_cam is not None]
+    if not ok:
+        return -1, {}
+    ids = [r.map_id for r in ok]
+    best = max(set(ids), key=ids.count)
+    S = Sim3(scale, CAM_TO_WORLD, np.zeros(3))
+    return best, {r.t: S.pose(r.T_map_cam) for r in ok if r.map_id == best}
+
+
+def _fixed_scale(a: argparse.Namespace) -> tuple[str, dict[float, Pose]]:
+    track_dir = a.track
+    if track_dir is None:
+        track_dir = a.output / "track"
+        args = [a.source, "-o", str(track_dir), "--tracker", a.tracker, "--step", "2"]
+        args += ["--flight", str(a.flight)] if a.flight else []
+        args += ["--mount", str(a.mount)] if a.mount else []
+        track(build_parser().parse_args(args))
+    label = a.source if a.source.startswith("synthetic:") else Path(a.source).name
+    label += f" flight {a.flight}" if a.flight else ""
+    results = read_results(track_dir / "final.csv")
+    mid, poses = fixed_scale_poses(results, a.fixed_scale)
+    maps = {r.map_id for r in results if r.state is TrackState.OK}
+    print(f"{label}: fixed scale {a.fixed_scale:g} m per map unit (no telemetry), map {mid} with {len(poses)} poses"
+          + (f", {len(maps) - 1} other map(s) left out" if len(maps) > 1 else ""), flush=True)
+    return label, poses
+
+
 def run(a: argparse.Namespace) -> DenseSummary:
     a.output.mkdir(parents=True, exist_ok=True)
-    f = fuse.run(argparse.Namespace(source=a.source, output=a.output / "fused", flight=a.flight, tracker=a.tracker,
-                                    track=a.track, final=True, offset=None, step=2, mount=a.mount))
-    poses = {r.t: f.maps[r.map_id].pose(r.T_map_cam) for r in read_results(f.track_dir / "final.csv")
-             if r.state is TrackState.OK and r.map_id in f.maps}
-    if len(poses) < 3:
-        raise ValueError(f"{f.label}: no metric SLAM poses")
+    if getattr(a, "fixed_scale", None):
+        label, poses = _fixed_scale(a)
+        if len(poses) < 3:
+            raise ValueError(f"{label}: no SLAM poses")
+    else:
+        f = fuse.run(argparse.Namespace(source=a.source, output=a.output / "fused", flight=a.flight, tracker=a.tracker,
+                                        track=a.track, final=True, offset=None, step=2, mount=a.mount))
+        label = f.label
+        poses = {r.t: f.maps[r.map_id].pose(r.T_map_cam) for r in read_results(f.track_dir / "final.csv")
+                 if r.state is TrackState.OK and r.map_id in f.maps}
+        if len(poses) < 3:
+            raise ValueError(f"{label}: no metric SLAM poses (carried by hand? try --fixed-scale 2)")
     t = np.array(list(poses))
     p, R = np.array([T.t for T in poses.values()]), np.array([T.R for T in poses.values()])
     ix = choose(t, p, R, IMAGE_STEP)
@@ -91,8 +137,8 @@ def run(a: argparse.Namespace) -> DenseSummary:
         if len(nb) >= 2 and sum(close) < 2 and not any(close[-1:]):         # a second time over a place, no more
             refs.append((k, nb))
     if not refs:
-        raise ValueError(f"{f.label}: the drone hardly moved, nothing to measure depth with")
-    print(f"{f.label}: {len(views)} images, {len(refs)} depth maps ...", flush=True)
+        raise ValueError(f"{label}: the camera hardly moved, nothing to measure depth with")
+    print(f"{label}: {len(views)} images, {len(refs)} depth maps ...", flush=True)
     threads = cv2.getNumThreads()
     cv2.setNumThreads(1)                        # the maps run in parallel instead
     with ThreadPoolExecutor(max(1, min(6, (os.cpu_count() or 4) // 2))) as ex:       # ~0.2 GB each
@@ -112,7 +158,7 @@ def run(a: argparse.Namespace) -> DenseSummary:
     write_ply(a.output / "dense.ply", xyz, rgb)
     share = np.mean([ok.mean() for ok in masks])
     print(f"  depth for {100 * share:.0f} % of the pixels, {len(xyz)} points ({100 * a.voxel:.0f} cm voxels)")
-    _pictures(a.output, f.label, xyz, rgb, p, [(colours[k], m.depth, ok) for (k, _), m, ok in zip(refs, maps, masks)])
+    _pictures(a.output, label, xyz, rgb, p, [(colours[k], m.depth, ok) for (k, _), m, ok in zip(refs, maps, masks)])
     print(f"wrote {a.output}/dense.ply, dense.png, depth.jpg")
     return DenseSummary(xyz, rgb, maps, masks, und.K)
 
@@ -157,6 +203,9 @@ def main(argv=None) -> int:
     ap.add_argument("--min-views", type=int, default=3, help="other depth maps that must confirm a depth (default 3)")
     ap.add_argument("--camera", type=Path, default=None, help="camera_info YAML (default: config/tello1_camera_info.yaml)")
     ap.add_argument("--mount", type=Path, default=None, help="mount YAML (default: config/tello1_mount.yaml)")
+    ap.add_argument("--fixed-scale", type=float, default=None, metavar="M",
+                    help="no telemetry (carried by hand): 1 map unit = M metres, about the distance to the scene "
+                         "at the start for ORB-SLAM3 (e.g. 2 in a room); see the module docstring")
     run(ap.parse_args(argv))
     return 0
 

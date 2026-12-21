@@ -215,6 +215,18 @@ a minute after tracking. On the real flights it gives depth for 12-13 % of the p
 Blank walls and the shiny floor stay empty, and the floor's reflections appear as points below z = 0. Against the SLAM
 points the median depth error is 0.8 %, with 6 % outliers (> 10 %).
 
+A recording carried by hand has no takeoff, so no velocity or height in the telemetry and no metric scale. With
+`--fixed-scale M` densify skips the telemetry and takes the biggest SLAM map as it is, 1 map unit = M metres:
+
+```bash
+python3 -m pawn_slam.offline.densify ../pawn_gcs/recordings/<session> -o /tmp/dense --fixed-scale 2
+```
+
+ORB-SLAM3 starts a map with the median distance to the scene as 1 unit, so M is about how far the camera was from what it
+saw at the start (2 in a room). The cloud is only as metric as that guess, and a guess several times off puts the scene
+outside the 0.7-12 m the depth search covers. Walk sideways or forward with the camera: turning on the spot gives
+almost no depth.
+
 ## Live SLAM
 
 ```bash
