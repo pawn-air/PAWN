@@ -65,7 +65,7 @@ python3 -m pawn_vision.sar_master_pipeline test_image.jpg
 
 ---
 
-## 5. ROS 2 Launch
+## 5. ROS 2 Launch, Performance Tuning & Ubuntu GPU Mode
 
 Inside your ROS 2 workspace:
 
@@ -74,9 +74,33 @@ cd pawn_ws
 colcon build --packages-select pawn_vision
 source install/setup.bash
 
-# Launch vision node for Drone 1:
+# Launch vision node for Drone 1 (default infer_width=640, all 4 modules enabled):
 ros2 launch pawn_vision pawn_vision.launch.py drone_id:=1
 
-# Launch vision node for Drone 2:
-ros2 launch pawn_vision pawn_vision.launch.py drone_id:=2
+# Launch with reduced inference width and selected modules for CPU field laptops:
+ros2 launch pawn_vision pawn_vision.launch.py \
+  drone_id:=1 \
+  infer_width:=480 \
+  enable_structural:=false \
+  enable_hazard_signs:=false
+```
+
+### Live Runtime Parameter Updates (`ros2 param set`)
+`vision_node` runs a single-slot **Latest-Frame Worker Thread** (dropping stale intermediate frames while an inference pass is in flight) and supports live parameter changes without restarting:
+
+```bash
+ros2 param set /drone_1/pawn_vision_node infer_width 480
+ros2 param set /drone_1/pawn_vision_node enable_structural false
+ros2 param set /drone_1/pawn_vision_node enabled_modules "human_animal,fire_smoke"
+```
+
+### Ubuntu Docker CUDA 12.6 (`--gpu`) & Throughput Benchmark
+On Ubuntu machines with an NVIDIA GPU and NVIDIA Container Toolkit:
+
+```bash
+# Start Tello + Bridge stack with CUDA 12.6 PyTorch + FP16 vision container:
+./docker/up.sh --tello --bridge --gpu
+
+# Run built-in 960x720 FPS & latency benchmark inside the container (or locally):
+python3 -m pawn_vision.sar_video_pipeline --benchmark --max_frames 80 --infer_width 640 --modules all
 ```

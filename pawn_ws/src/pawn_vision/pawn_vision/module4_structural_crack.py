@@ -15,6 +15,7 @@ Bu modül 2 ayrı derin öğrenme modelini + Matematiksel Hasar Ölçüm Motorun
 
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -46,6 +47,9 @@ HEAVY_DAMAGE_INFO = {
 
 
 def get_best_device() -> str:
+    override = os.environ.get("PAWN_VISION_DEVICE", "").strip().lower()
+    if override and override != "auto":
+        return override
     if torch.backends.mps.is_available():
         return "mps"
     if torch.cuda.is_available():
@@ -174,21 +178,25 @@ class StructuralCrackSARDetector:
              zikzaklıdır (`cdev >= 1.80` veya çok derin karanlık yarık `ddrop >= 38.0`).
         """
         h_full, w_full = bin_mask.shape[:2]
-        x0 = max(0, int(bbox[0]) - 16)
-        y0 = max(0, int(bbox[1]) - 16)
-        x1 = min(w_full, int(bbox[2]) + 16)
-        y1 = min(h_full, int(bbox[3]) + 16)
+        res_scale = max(0.45, min(1.25, math.hypot(w_full, h_full) / 1200.0))
+        pad = max(8, int(round(16 * res_scale)))
+        x0 = max(0, int(bbox[0]) - pad)
+        y0 = max(0, int(bbox[1]) - pad)
+        x1 = min(w_full, int(bbox[2]) + pad)
+        y1 = min(h_full, int(bbox[3]) + pad)
         roi_mask = bin_mask[y0:y1, x0:x1]
         roi_gray = gray_img[y0:y1, x0:x1]
 
         ys, xs = np.where(roi_mask > 0)
-        if len(xs) < 12:
+        min_px = max(6, int(round(12 * res_scale)))
+        if len(xs) < min_px:
             return False, 0.0, 0.0
 
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+        k_rad = max(7, int(round(15 * res_scale)) | 1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_rad, k_rad))
         dilated = cv2.dilate(roi_mask, kernel, iterations=1)
         ring_mask = (dilated > 0) & (roi_mask == 0)
-        if np.count_nonzero(ring_mask) < 15:
+        if np.count_nonzero(ring_mask) < max(8, int(round(15 * res_scale))):
             return False, 0.0, 0.0
 
         core_mean = float(np.mean(roi_gray[roi_mask > 0]))
@@ -214,13 +222,15 @@ class StructuralCrackSARDetector:
             else:
                 cdev = 0.0
 
+        cdev_min_mid = 3.0 * min(1.0, res_scale)
+        cdev_min_low = 1.80 * min(1.0, res_scale)
         if ddrop < 12.0:
             return False, round(ddrop, 2), round(cdev, 2)
 
-        if ddrop < 19.5 and cdev < 3.0:
+        if ddrop < 19.5 and cdev < cdev_min_mid:
             return False, round(ddrop, 2), round(cdev, 2)
 
-        if cdev < 1.80 and ddrop < 38.0:
+        if cdev < cdev_min_low and ddrop < 38.0:
             return False, round(ddrop, 2), round(cdev, 2)
 
         return True, round(ddrop, 2), round(cdev, 2)
@@ -313,6 +323,8 @@ class StructuralCrackSARDetector:
         conf_threshold: float = 0.25,
         frame_bgr: np.ndarray | None = None,
         save_output: bool = True,
+        imgsz: int | None = None,
+        fast_stream: bool = False,
     ) -> Dict[str, Any]:
         img_path = Path(image_path)
         if frame_bgr is not None:
@@ -326,9 +338,13 @@ class StructuralCrackSARDetector:
 
         img_h, img_w = frame.shape[:2]
         img_diag = math.hypot(img_w, img_h)
-        annotated = frame.copy()
-        mask_overlay = frame.copy()
+        annotated = frame.copy() if save_output else None
+        mask_overlay: np.ndarray | None = frame.copy() if save_output else None
+        crack_contours_draw: List[Tuple[Any, Tuple[int, int, int]]] = []
         detections_report: List[Dict[str, Any]] = []
+        extra_pred: Dict[str, Any] = {}
+        if imgsz is not None and imgsz > 0:
+            extra_pred["imgsz"] = int(imgsz)
 
         max_room_severity = 0.0
 
@@ -341,24 +357,42 @@ class StructuralCrackSARDetector:
         )
         neutral_indoor_frame = cv2.cvtColor(clahe_gray, cv2.COLOR_GRAY2BGR)
 
-        results_list = [
-            self.crack_model.predict(
-                source=frame,
-                conf=conf_threshold,
-                iou=0.45,
-                retina_masks=True,
-                device=self.device,
-                verbose=False,
-            )[0],
-            self.crack_model.predict(
-                source=neutral_indoor_frame,
-                conf=0.22,
-                iou=0.45,
-                retina_masks=True,
-                device=self.device,
-                verbose=False,
-            )[0],
-        ]
+        if fast_stream:
+            # Canlı video akışında çift geçiş + retina_masks maliyetini yarıya indirmek için
+            # renk + CLAHE kontrast harmanlı tek geçiş kullanılır.
+            blended_stream_frame = cv2.addWeighted(frame, 0.55, neutral_indoor_frame, 0.45, 0)
+            results_list = [
+                self.crack_model.predict(
+                    source=blended_stream_frame,
+                    conf=min(conf_threshold, 0.23),
+                    iou=0.45,
+                    retina_masks=False,
+                    device=self.device,
+                    verbose=False,
+                    **extra_pred,
+                )[0]
+            ]
+        else:
+            results_list = [
+                self.crack_model.predict(
+                    source=frame,
+                    conf=conf_threshold,
+                    iou=0.45,
+                    retina_masks=True,
+                    device=self.device,
+                    verbose=False,
+                    **extra_pred,
+                )[0],
+                self.crack_model.predict(
+                    source=neutral_indoor_frame,
+                    conf=0.22,
+                    iou=0.45,
+                    retina_masks=True,
+                    device=self.device,
+                    verbose=False,
+                    **extra_pred,
+                )[0],
+            ]
 
         seen_crack_boxes: List[List[float]] = []
         for results in results_list:
@@ -440,11 +474,15 @@ class StructuralCrackSARDetector:
                     cy = int((bbox[1] + bbox[3]) / 2)
 
                 mask_bool = bin_mask > 0
+                if mask_overlay is None:
+                    mask_overlay = frame.copy()
                 mask_overlay[mask_bool] = color
                 contours, _ = cv2.findContours(
                     bin_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
                 )
-                cv2.drawContours(annotated, contours, -1, color, 2, cv2.LINE_AA)
+                crack_contours_draw.append((contours, color))
+                if annotated is not None:
+                    cv2.drawContours(annotated, contours, -1, color, 2, cv2.LINE_AA)
 
                 full_label = f"{geom['label']} | Skor:{geom['severity_score']:.0f}/100 ({conf:.0%})"
                 detections_report.append(
@@ -483,6 +521,7 @@ class StructuralCrackSARDetector:
                 agnostic_nms=True,
                 device=self.device,
                 verbose=False,
+                **extra_pred,
             )[0]
 
             if heavy_res.boxes is not None and len(heavy_res.boxes) > 0:
@@ -558,23 +597,29 @@ class StructuralCrackSARDetector:
                         }
                     )
 
-        annotated = cv2.addWeighted(mask_overlay, 0.45, annotated, 0.55, 0)
-        mask_only_canvas = annotated.copy()
+        mask_only_canvas: np.ndarray | None = None
+        if annotated is not None and mask_overlay is not None:
+            annotated = cv2.addWeighted(mask_overlay, 0.45, annotated, 0.55, 0)
+            mask_only_canvas = annotated.copy()
 
-        for det in detections_report:
-            bbox = det["bbox_xyxy"]
-            pin = det["slam_pin_2d"]
-            sev = det["severity_score_100"]
-            col = (
-                (0, 0, 255)
-                if sev >= 52.0
-                else (0, 140, 255)
-                if sev >= 28.0
-                else (0, 215, 255)
-            )
-            self._draw_box(
-                annotated, bbox, det["description"], (pin["cx"], pin["cy"]), col
-            )
+            for det in detections_report:
+                bbox = det["bbox_xyxy"]
+                pin = det["slam_pin_2d"]
+                sev = det["severity_score_100"]
+                col = (
+                    (0, 0, 255)
+                    if sev >= 52.0
+                    else (0, 140, 255)
+                    if sev >= 28.0
+                    else (0, 215, 255)
+                )
+                self._draw_box(
+                    annotated, bbox, det["description"], (pin["cx"], pin["cy"]), col
+                )
+        elif mask_overlay is not None:
+            mask_only_canvas = cv2.addWeighted(mask_overlay, 0.45, frame, 0.55, 0)
+            for contours, color in crack_contours_draw:
+                cv2.drawContours(mask_only_canvas, contours, -1, color, 2, cv2.LINE_AA)
 
         if max_room_severity >= 52.0:
             room_integrity = "KRITIK_TEHLIKE_ODA_COKEBILIR"
@@ -593,17 +638,18 @@ class StructuralCrackSARDetector:
             banner_txt = "ODA SAGLAMLIGI: GUVENLI (Yapisal Catlak Yok)"
             banner_col = (0, 150, 0)
 
-        cv2.rectangle(annotated, (0, 0), (img_w, 42), banner_col, -1)
-        cv2.putText(
-            annotated,
-            banner_txt,
-            (14, 28),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.68,
-            (255, 255, 255),
-            2,
-            cv2.LINE_AA,
-        )
+        if annotated is not None:
+            cv2.rectangle(annotated, (0, 0), (img_w, 42), banner_col, -1)
+            cv2.putText(
+                annotated,
+                banner_txt,
+                (14, 28),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.68,
+                (255, 255, 255),
+                2,
+                cv2.LINE_AA,
+            )
 
         out_dir = Path(output_dir)
         out_img_path = out_dir / f"sar_crack_{img_path.name}"

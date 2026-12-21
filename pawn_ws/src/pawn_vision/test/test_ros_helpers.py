@@ -1,14 +1,19 @@
 """Unit tests for pawn_vision.ros_helpers using stdlib unittest."""
 
 import json
+import threading
+import time
 import unittest
 
 import cv2
 import numpy as np
 
 from pawn_vision.ros_helpers import (
+    DETECTION_CATEGORIES,
+    LatestFrameWorker,
     encode_crop_thumbnail_jpeg,
     map_detection_to_contract,
+    resolve_enabled_modules,
     serialize_active_inspection_goals,
     serialize_risk_report,
 )
@@ -228,6 +233,143 @@ class TestSerializers(unittest.TestCase):
         self.assertEqual(parsed["active_detections_count"], 3)
         self.assertEqual(parsed["risk_assessment"]["triage_code"], "RED")
         self.assertEqual(parsed["active_inspection_goals"], [])
+
+    def test_serialize_risk_report_with_optional_telemetry(self) -> None:
+        report = {
+            "frame_idx": 15,
+            "fps": 28.5,
+            "active_module": "mod1",
+            "active_detections_count": 1,
+            "risk_assessment": {"overall_risk_score_100": 34},
+            "active_inspection_goals": [],
+            "telemetry": {
+                "infer_fps": 28.5,
+                "avg_inference_ms": 35.1,
+                "node_e2e_latency_ms": 36.4,
+                "dropped_frames": 2,
+                "infer_width": 640,
+            },
+        }
+        parsed = json.loads(serialize_risk_report(report))
+        self.assertIn("telemetry", parsed)
+        self.assertEqual(parsed["telemetry"]["dropped_frames"], 2)
+        self.assertEqual(parsed["telemetry"]["infer_width"], 640)
+
+
+class TestResolveEnabledModules(unittest.TestCase):
+    def test_boolean_flags_and_auto(self) -> None:
+        self.assertEqual(resolve_enabled_modules(None), DETECTION_CATEGORIES)
+        self.assertEqual(resolve_enabled_modules("auto"), DETECTION_CATEGORIES)
+        self.assertEqual(resolve_enabled_modules(""), DETECTION_CATEGORIES)
+        self.assertEqual(
+            resolve_enabled_modules(
+                "auto",
+                enable_human_animal=True,
+                enable_fire_smoke=False,
+                enable_hazard_signs=False,
+                enable_structural=True,
+            ),
+            ("human_animal", "structural"),
+        )
+
+    def test_string_overrides_and_aliases(self) -> None:
+        self.assertEqual(resolve_enabled_modules("all"), DETECTION_CATEGORIES)
+        self.assertEqual(resolve_enabled_modules("none"), ())
+        self.assertEqual(
+            resolve_enabled_modules("structural, mod1"),
+            ("human_animal", "structural"),
+        )
+        self.assertEqual(
+            resolve_enabled_modules("fire,signs"),
+            ("fire_smoke", "hazard_signs"),
+        )
+
+    def test_invalid_module_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            resolve_enabled_modules("human_animal,invalid_module")
+
+
+class TestLatestFrameWorker(unittest.TestCase):
+    def test_drops_stale_intermediate_frames_and_keeps_latest(self) -> None:
+        processed = []
+        first_started = threading.Event()
+        release_first = threading.Event()
+        all_done = threading.Event()
+
+        def process_fn(item: int, seq: int, submit_mono: float) -> None:
+            processed.append((item, seq))
+            if item == 1:
+                first_started.set()
+                release_first.wait(timeout=2.0)
+            if item == 5:
+                all_done.set()
+
+        worker = LatestFrameWorker(process_fn=process_fn)
+        try:
+            self.assertTrue(worker.submit(1))
+            self.assertTrue(first_started.wait(timeout=1.0))
+
+            # Submit frames 2, 3, 4, 5 while frame 1 is still running:
+            # 2, 3, 4 must be overwritten/dropped; only latest frame 5 should run next.
+            for frame_id in (2, 3, 4, 5):
+                self.assertTrue(worker.submit(frame_id))
+
+            release_first.set()
+            self.assertTrue(all_done.wait(timeout=2.0))
+            time.sleep(0.02)
+
+            stats = worker.get_stats()
+            self.assertEqual([item for item, _ in processed], [1, 5])
+            self.assertEqual(stats["received_frames"], 5)
+            self.assertEqual(stats["processed_frames"], 2)
+            self.assertEqual(stats["dropped_frames"], 3)
+        finally:
+            worker.stop()
+            self.assertFalse(worker.submit(99))
+
+    def test_worker_recovers_after_exception(self) -> None:
+        errors = []
+        done = threading.Event()
+
+        def process_fn(item: int, seq: int, submit_mono: float) -> None:
+            if item == 1:
+                raise RuntimeError("boom")
+            done.set()
+
+        worker = LatestFrameWorker(
+            process_fn=process_fn,
+            error_fn=lambda exc: errors.append(str(exc)),
+        )
+        try:
+            worker.submit(1)
+            time.sleep(0.03)
+            worker.submit(2)
+            self.assertTrue(done.wait(timeout=1.0))
+            self.assertEqual(errors, ["boom"])
+        finally:
+            worker.stop()
+
+
+class TestPipelineResolutionScaling(unittest.TestCase):
+    def test_rescale_detections_from_640x480_to_960x720(self) -> None:
+        from pawn_vision.sar_video_pipeline import SARVideoPipeline
+
+        raw_dets = [
+            {
+                "class_name": "person",
+                "confidence": 0.9,
+                "bbox_xyxy": [100.0, 60.0, 200.0, 180.0],
+                "slam_pin_2d": {"cx": 150, "cy": 120, "norm_u": 0.2344, "norm_v": 0.25},
+            }
+        ]
+        scaled = SARVideoPipeline._rescale_detections_to_native(
+            raw_dets, w_inf=640, h_inf=480, w_img=960, h_img=720
+        )
+        self.assertEqual(scaled[0]["bbox_xyxy"], [150.0, 90.0, 300.0, 270.0])
+        self.assertEqual(scaled[0]["slam_pin_2d"]["cx"], 225)
+        self.assertEqual(scaled[0]["slam_pin_2d"]["cy"], 180)
+        self.assertAlmostEqual(scaled[0]["slam_pin_2d"]["norm_u"], 225 / 960.0, places=3)
+        self.assertAlmostEqual(scaled[0]["slam_pin_2d"]["norm_v"], 180 / 720.0, places=3)
 
 
 if __name__ == "__main__":

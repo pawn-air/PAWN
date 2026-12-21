@@ -417,7 +417,7 @@ class SARMasterPerceptionEngine:
         )
 
 
-if __name__ == "__main__":
+def main() -> None:
     import sys
 
     engine = SARMasterPerceptionEngine()
@@ -425,3 +425,7 @@ if __name__ == "__main__":
         print(f"\n[MASTER SAR ANALİZİ] -> {target}")
         rep = engine.analyze_full_image(target)
         print(json.dumps(rep, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

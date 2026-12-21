@@ -1,13 +1,240 @@
-"""Pure-Python + OpenCV/NumPy helpers for ROS 2 vision message serialization."""
+"""Pure-Python + OpenCV/NumPy helpers for ROS 2 vision message serialization and latest-frame execution."""
 
 import json
 import math
-from typing import Any, Dict, Optional, Sequence
+import threading
+import time
+from typing import Any, Callable, Dict, Generic, List, Optional, Sequence, Tuple, TypeVar
 
 import cv2
 import numpy as np
 
 DETECTION_CATEGORIES = ("human_animal", "fire_smoke", "hazard_signs", "structural")
+
+_MODULE_ALIASES: Dict[str, str] = {
+    "1": "human_animal",
+    "mod1": "human_animal",
+    "human": "human_animal",
+    "human_animal": "human_animal",
+    "2": "fire_smoke",
+    "mod2": "fire_smoke",
+    "fire": "fire_smoke",
+    "smoke": "fire_smoke",
+    "fire_smoke": "fire_smoke",
+    "3": "hazard_signs",
+    "mod3": "hazard_signs",
+    "hazard": "hazard_signs",
+    "signs": "hazard_signs",
+    "hazard_signs": "hazard_signs",
+    "4": "structural",
+    "mod4": "structural",
+    "crack": "structural",
+    "cracks": "structural",
+    "structural": "structural",
+}
+
+T = TypeVar("T")
+
+
+def resolve_enabled_modules(
+    modules_spec: Optional[Sequence[str] | str] = None,
+    *,
+    enable_human_animal: bool = True,
+    enable_fire_smoke: bool = True,
+    enable_hazard_signs: bool = True,
+    enable_structural: bool = True,
+) -> Tuple[str, ...]:
+    """
+    Resolve active vision modules in canonical schedule order.
+
+    If `modules_spec` is a non-empty string or sequence:
+      - 'all' / '*' enables all 4 modules
+      - 'none' / 'off' disables all modules
+      - comma-separated tokens (e.g. 'human_animal,fire_smoke' or 'mod1,mod2')
+        enable the specified subset.
+    Otherwise falls back to the individual boolean flags.
+    """
+    if modules_spec is not None:
+        if isinstance(modules_spec, str):
+            raw = modules_spec.strip()
+            if raw and raw.lower() != "auto":
+                lower = raw.lower()
+                if lower in ("all", "*"):
+                    return DETECTION_CATEGORIES
+                if lower in ("none", "off", "0", "false"):
+                    return ()
+                tokens = [tok.strip().lower() for tok in raw.split(",") if tok.strip()]
+            else:
+                tokens = []
+        else:
+            tokens = [str(tok).strip().lower() for tok in modules_spec if str(tok).strip()]
+            if not tokens:
+                return ()
+            if len(tokens) == 1 and tokens[0] in ("all", "*"):
+                return DETECTION_CATEGORIES
+            if len(tokens) == 1 and tokens[0] in ("none", "off"):
+                return ()
+
+        if tokens or isinstance(modules_spec, (list, tuple, set)):
+            selected = set()
+            for tok in tokens:
+                if tok not in _MODULE_ALIASES:
+                    raise ValueError(
+                        f"Unknown vision module '{tok}'. Valid modules: {', '.join(DETECTION_CATEGORIES)}"
+                    )
+                selected.add(_MODULE_ALIASES[tok])
+            return tuple(cat for cat in DETECTION_CATEGORIES if cat in selected)
+
+    flags = {
+        "human_animal": bool(enable_human_animal),
+        "fire_smoke": bool(enable_fire_smoke),
+        "hazard_signs": bool(enable_hazard_signs),
+        "structural": bool(enable_structural),
+    }
+    return tuple(cat for cat in DETECTION_CATEGORIES if flags[cat])
+
+
+class LatestFrameWorker(Generic[T]):
+    """
+    Single-slot latest-frame background worker that drops stale intermediate frames
+    while inference is in flight, preventing ROS callback queue buildup.
+    """
+
+    def __init__(
+        self,
+        process_fn: Callable[[T, int, float], None],
+        error_fn: Optional[Callable[[Exception], None]] = None,
+        name: str = "pawn_vision_latest_frame_worker",
+        ema_alpha: float = 0.25,
+    ) -> None:
+        self._process_fn = process_fn
+        self._error_fn = error_fn
+        self._ema_alpha = max(0.01, min(1.0, float(ema_alpha)))
+
+        self._cond = threading.Condition()
+        self._has_pending = False
+        self._pending_item: Optional[T] = None
+        self._pending_seq: int = 0
+        self._pending_submit_mono: float = 0.0
+        self._stopped = False
+
+        self._received_frames: int = 0
+        self._processed_frames: int = 0
+        self._dropped_frames: int = 0
+
+        self._last_process_ms: float = 0.0
+        self._ema_process_ms: float = 0.0
+        self._last_e2e_ms: float = 0.0
+        self._ema_e2e_ms: float = 0.0
+        self._last_done_mono: Optional[float] = None
+        self._ema_output_interval_s: float = 0.0
+
+        self._thread = threading.Thread(target=self._run_loop, name=name, daemon=True)
+        self._thread.start()
+
+    def submit(self, item: T, submit_mono: Optional[float] = None) -> bool:
+        """
+        Store `item` as the latest frame in O(1) without blocking.
+        Overwrites and counts any previously queued frame that has not started processing yet.
+        """
+        ts = time.perf_counter() if submit_mono is None else float(submit_mono)
+        with self._cond:
+            if self._stopped:
+                return False
+            self._received_frames += 1
+            if self._has_pending:
+                self._dropped_frames += 1
+            self._pending_item = item
+            self._pending_seq = self._received_frames
+            self._pending_submit_mono = ts
+            self._has_pending = True
+            self._cond.notify()
+            return True
+
+    def _run_loop(self) -> None:
+        while True:
+            with self._cond:
+                while not self._has_pending and not self._stopped:
+                    self._cond.wait()
+                if self._stopped:
+                    return
+                item = self._pending_item
+                seq = self._pending_seq
+                submit_mono = self._pending_submit_mono
+                self._pending_item = None
+                self._has_pending = False
+
+            t_start = time.perf_counter()
+            try:
+                self._process_fn(item, seq, submit_mono)  # type: ignore[arg-type]
+            except Exception as exc:
+                if self._error_fn is not None:
+                    self._error_fn(exc)
+                continue
+            t_done = time.perf_counter()
+
+            proc_ms = (t_done - t_start) * 1000.0
+            e2e_ms = max(proc_ms, (t_done - submit_mono) * 1000.0)
+            a = self._ema_alpha
+
+            with self._cond:
+                self._processed_frames += 1
+                self._last_process_ms = proc_ms
+                self._last_e2e_ms = e2e_ms
+                if self._processed_frames == 1:
+                    self._ema_process_ms = proc_ms
+                    self._ema_e2e_ms = e2e_ms
+                else:
+                    self._ema_process_ms = a * proc_ms + (1.0 - a) * self._ema_process_ms
+                    self._ema_e2e_ms = a * e2e_ms + (1.0 - a) * self._ema_e2e_ms
+                if self._last_done_mono is not None:
+                    dt = max(1e-6, t_done - self._last_done_mono)
+                    if self._ema_output_interval_s <= 0.0:
+                        self._ema_output_interval_s = dt
+                    else:
+                        self._ema_output_interval_s = (
+                            a * dt + (1.0 - a) * self._ema_output_interval_s
+                        )
+                self._last_done_mono = t_done
+
+    def get_stats(self) -> Dict[str, Any]:
+        """Return a thread-safe snapshot of FPS, latency, and frame-drop counters."""
+        with self._cond:
+            received = self._received_frames
+            processed = self._processed_frames
+            dropped = self._dropped_frames
+            avg_proc = self._ema_process_ms
+            avg_e2e = self._ema_e2e_ms
+            last_proc = self._last_process_ms
+            last_e2e = self._last_e2e_ms
+            out_dt = self._ema_output_interval_s
+
+        infer_fps = (1000.0 / avg_proc) if avg_proc > 1e-3 else 0.0
+        output_fps = (1.0 / out_dt) if out_dt > 1e-6 else infer_fps
+        return {
+            "received_frames": received,
+            "processed_frames": processed,
+            "dropped_frames": dropped,
+            "drop_ratio": round(dropped / max(1, received), 3),
+            "last_inference_ms": round(last_proc, 2),
+            "avg_inference_ms": round(avg_proc, 2),
+            "last_e2e_latency_ms": round(last_e2e, 2),
+            "avg_e2e_latency_ms": round(avg_e2e, 2),
+            "infer_fps": round(infer_fps, 1),
+            "output_fps": round(output_fps, 1),
+        }
+
+    def stop(self, timeout: float = 3.0) -> None:
+        """Signal the worker thread to exit and wait up to `timeout` seconds."""
+        with self._cond:
+            if self._stopped:
+                return
+            self._stopped = True
+            self._pending_item = None
+            self._has_pending = False
+            self._cond.notify_all()
+        if self._thread.is_alive() and threading.current_thread() is not self._thread:
+            self._thread.join(timeout=timeout)
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -173,4 +400,6 @@ def serialize_risk_report(report: Dict[str, Any]) -> str:
         "risk_assessment": report.get("risk_assessment", {}),
         "active_inspection_goals": report.get("active_inspection_goals", []),
     }
+    if "telemetry" in report and report["telemetry"] is not None:
+        payload["telemetry"] = report["telemetry"]
     return json.dumps(payload, separators=(",", ":"), default=_json_default)

@@ -18,6 +18,7 @@ Geliştirmeler (V2 Blueprint Uyumlu):
 
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -49,6 +50,9 @@ SKELETON_EDGES = [
 
 
 def get_best_device() -> str:
+    override = os.environ.get("PAWN_VISION_DEVICE", "").strip().lower()
+    if override and override != "auto":
+        return override
     if torch.backends.mps.is_available():
         return "mps"
     if torch.cuda.is_available():
@@ -290,7 +294,10 @@ class HumanAnimalSARDetector:
         return inter / inner_area
 
     def _run_rotated_pose_pass(
-        self, frame: np.ndarray, conf_threshold: float = 0.56
+        self,
+        frame: np.ndarray,
+        conf_threshold: float = 0.56,
+        imgsz: int | None = None,
     ) -> List[Tuple[List[float], float, np.ndarray, np.ndarray]]:
         """
         Tam yatay (90° yerde yatan) insanları yakalamak için görüntüyü 90° döndürüp tarar.
@@ -299,9 +306,15 @@ class HumanAnimalSARDetector:
         """
         img_h, img_w = frame.shape[:2]
         rot_ccw = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
-        res = self.pose_model.predict(
-            source=rot_ccw, conf=conf_threshold, device=self.device, verbose=False
-        )[0]
+        pred_kwargs: Dict[str, Any] = {
+            "source": rot_ccw,
+            "conf": conf_threshold,
+            "device": self.device,
+            "verbose": False,
+        }
+        if imgsz is not None and imgsz > 0:
+            pred_kwargs["imgsz"] = int(imgsz)
+        res = self.pose_model.predict(**pred_kwargs)[0]
 
         recovered: List[Tuple[List[float], float, np.ndarray, np.ndarray]] = []
         if res.boxes is None or len(res.boxes) == 0:
@@ -382,6 +395,8 @@ class HumanAnimalSARDetector:
         conf_threshold: float = 0.30,
         frame_bgr: np.ndarray | None = None,
         save_output: bool = True,
+        imgsz: int | None = None,
+        fast_stream: bool = False,
     ) -> Dict[str, Any]:
         img_path = Path(image_path)
         if frame_bgr is not None:
@@ -396,6 +411,9 @@ class HumanAnimalSARDetector:
         img_h, img_w = frame.shape[:2]
         annotated = frame.copy() if save_output else frame
         detections_report: List[Dict[str, Any]] = []
+        extra_pred: Dict[str, Any] = {}
+        if imgsz is not None and imgsz > 0:
+            extra_pred["imgsz"] = int(imgsz)
 
         # 1. ADIM: Önce Nesne Tespiti (YOLOv11-det) ile İnsan, Hayvan ve İç Mekan Eşyalarını Tara
         # (56: sandalye, 57: koltuk/kanepe, 58: saksı, 59: yatak, 60: yemek masası, 62: TV, 72: buzdolabı)
@@ -407,6 +425,7 @@ class HumanAnimalSARDetector:
             conf=conf_threshold,
             device=self.device,
             verbose=False,
+            **extra_pred,
         )[0]
 
         indoor_furniture_boxes: List[List[float]] = []
@@ -435,9 +454,13 @@ class HumanAnimalSARDetector:
                 elif cid == 0:
                     det_person_candidates.append((fbox, fconf))
 
-        # 2. ADIM: Standart (0°) + Rotasyonlu (90°) Pose Tespiti
+        # 2. ADIM: Standart (0°) + (Gerektiğinde) Rotasyonlu (90°) Pose Tespiti
         pose_results = self.pose_model.predict(
-            source=frame, conf=conf_threshold, device=self.device, verbose=False
+            source=frame,
+            conf=conf_threshold,
+            device=self.device,
+            verbose=False,
+            **extra_pred,
         )[0]
 
         candidates: List[Tuple[List[float], float, np.ndarray, np.ndarray]] = []
@@ -451,7 +474,22 @@ class HumanAnimalSARDetector:
                     ([float(v) for v in boxes_xyxy[i]], float(confs[i]), kpts_xy[i], kpts_conf[i])
                 )
 
-        rot_candidates = self._run_rotated_pose_pass(frame, conf_threshold=0.56)
+        run_rotated = not fast_stream
+        if fast_stream and det_person_candidates:
+            # Canlı akışta 90° rotasyonlu 3. YOLO geçişini yalnızca yatay/eşleşmemiş insan adayı varsa çalıştır
+            for pbox, _ in det_person_candidates:
+                pw = max(1.0, pbox[2] - pbox[0])
+                ph = max(1.0, pbox[3] - pbox[1])
+                matched_pose = any(self._compute_iou(pbox, cb) > 0.35 for cb, _, _, _ in candidates)
+                if not matched_pose or (pw / ph) >= 0.95:
+                    run_rotated = True
+                    break
+
+        rot_candidates = (
+            self._run_rotated_pose_pass(frame, conf_threshold=0.56, imgsz=imgsz)
+            if run_rotated
+            else []
+        )
         for rc_box, rc_conf, rc_kxy, rc_kconf in rot_candidates:
             # Eğer rotasyonlu kutu mobilya/yatak/kanepe içindeyse ve det_model insan görmediyse reddet
             confirmed_by_det = any(
