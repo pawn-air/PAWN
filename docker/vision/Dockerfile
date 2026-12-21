@@ -27,9 +27,14 @@ RUN apt-get update \
 COPY vision/constraints.txt /tmp/vision-constraints.txt
 COPY --from=pawn_vision_source /requirements.txt /tmp/vision-requirements.txt
 
-RUN python -m pip install --no-cache-dir --constraint /tmp/vision-constraints.txt \
-        --index-url "https://download.pytorch.org/whl/$PAWN_TORCH_VARIANT" \
-        "torch==2.9.1+$PAWN_TORCH_VARIANT" "torchvision==0.24.1+$PAWN_TORCH_VARIANT" \
+# The PyTorch index tags x86_64 wheels with +<variant>; some aarch64 (Apple Silicon, Jetson) wheels of
+# the same release carry no local tag. Try the tagged pin first, then the same release untagged.
+RUN for tag in "+$PAWN_TORCH_VARIANT" ""; do \
+        python -m pip install --no-cache-dir --constraint /tmp/vision-constraints.txt \
+            --index-url "https://download.pytorch.org/whl/$PAWN_TORCH_VARIANT" \
+            "torch==2.9.1$tag" "torchvision==0.24.1$tag" && break; \
+    done \
+    && python -c "import torch, torchvision; print('torch', torch.__version__, 'torchvision', torchvision.__version__)" \
     && python -m pip install --no-cache-dir --constraint /tmp/vision-constraints.txt \
         --requirement /tmp/vision-requirements.txt
 
