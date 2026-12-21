@@ -33,8 +33,9 @@ def test_rviz_configs_show_the_topics():
         assert d["Global Options"]["Fixed Frame"] == "world"
         topics[name] = {x["Topic"]["Value"] for x in d["Displays"] if "Topic" in x}
         assert "/global_map/pointcloud" in topics[name]
-    assert {f"/{n}/slam/{t}" for n in ("tello1", "tello2") for t in ("path", "pose", "debug_image")} \
+    assert {f"/{n}/slam/{t}" for n in ("drone_1", "drone_2") for t in ("path", "pose", "debug_image")} \
         < topics["two_drones"]
+    assert {f"/drone_1/slam/{t}" for t in ("path", "map_points", "debug_image")} < topics["offline_slam"]
 
 
 def test_each_drone_uses_its_own_calibration():

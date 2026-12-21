@@ -1,7 +1,9 @@
 """ROS node: live metric SLAM of one drone from the topics of ``gcs_bridge`` or ``session_player``.
 
-    ros2 run pawn_slam slam_node --ros-args -p drone:=tello1
+    ros2 run pawn_slam slam_node --ros-args -p drone_id:=1
 
+``ns`` is drone_<drone_id> (nodes/common.py). The calibration files are those of the GCS drone (``gcs_drone``, e.g.
+tello1: config/tello1_camera_info.yaml, tello1_mount.yaml); left empty, the drone named in the first telemetry message.
 Tracker (ORB-SLAM3 by default) + telemetry fusion (live/pipeline.py). Only computes and publishes; it commands
 nothing. Publishes, in frame ``world`` (metres, z up; x = the drone's heading when its telemetry first arrived; with
 several drones each has its own, parameter ``world`` = ns/world, and global_map_node connects them):
@@ -46,7 +48,7 @@ from ..live.pipeline import LiveOutput, LiveSlam
 from ..mapping.registration import MIN_OBS
 from ..offline.track import debug_image, drone_config, make_tracker
 from ..ros import msgs
-from .common import image_topic, telemetry_topic
+from .common import image_topic, namespace, telemetry_topic
 
 IMAGE_SCALE = 0.5
 PATH_STEP = 0.02            # m between stored path poses
@@ -61,24 +63,14 @@ class SlamNode(Node):
         def param(name, default):
             return self.declare_parameter(name, default).value
 
-        self.ns = ns = param("drone", "tello1")
+        self.ns = ns = namespace(param("drone_id", 1))
+        gcs_drone = str(param("gcs_drone", "")).strip()
         self.world = param("world", "world")
         self.fps = float(param("fps", 15.0))                # images above this rate are skipped
-        files = []
-        for name, kind in (("camera", "camera_info"), ("mount", "mount")):
-            path = param(name, "")
-            if not path:
-                path, own = drone_config(ns, kind)
-                if not own:
-                    self.get_logger().warning(f"no config/{ns}_{kind}.yaml: using tello1's, distances can be wrong")
-            files.append(path)
-        camera, mount = files
-        self.cam, self.mount = PinholeCamera.from_yaml(camera), mount_from_yaml(mount)
-        self._cam_base = self.mount.inverse()
-        self._small = msgs.scaled_camera(self.cam, IMAGE_SCALE)
-        workdir = FilePath(param("workdir", "") or tempfile.mkdtemp(prefix="pawn_slam_"))
-        tracker = param("tracker", "orbslam3")
-        offset = float(param("time_offset", 0.03))          # s: telemetry time = image time + offset
+        self._files = {"camera": param("camera", ""), "mount": param("mount", "")}
+        self._workdir = FilePath(param("workdir", "") or tempfile.mkdtemp(prefix="pawn_slam_"))
+        self._tracker_name = param("tracker", "orbslam3")
+        self._offset = float(param("time_offset", 0.03))   # s: telemetry time = image time + offset
 
         self.base, self.cam_frame = f"{ns}/base_link", f"{ns}/camera_optical_frame"
         self._pub = {k: self.create_publisher(t, f"/{ns}/slam/{k}", 5) for k, t in (
@@ -98,10 +90,11 @@ class SlamNode(Node):
         self._count = {"images": 0, "skipped": 0, "outputs": 0}
         self._newest = self._due = -math.inf
         self._last: LiveOutput | None = None
-
-        self.get_logger().info(f"starting {tracker} (ORB-SLAM3 loads its vocabulary first), files in {workdir}")
-        self.tracker = make_tracker(tracker, self.cam, self.fps, workdir, realtime=False)
-        self.live = LiveSlam(self.tracker, self.mount, offset)
+        self.tracker = self.live = None
+        if gcs_drone:
+            self._setup(gcs_drone)
+        else:
+            self.get_logger().info("calibration: that of the drone in the first telemetry message")
         self.create_subscription(String, telemetry_topic(ns), self._on_telemetry, 50)
         self.create_subscription(CompressedImage, image_topic(ns), self._on_image, 5)
         self.create_timer(5.0, self._report)
@@ -109,11 +102,32 @@ class SlamNode(Node):
         self._worker.start()
         self.get_logger().info(f"ready, waiting for {image_topic(ns)}")
 
+    def _setup(self, gcs_drone: str) -> None:
+        """Camera, mount and tracker of GCS drone ``gcs_drone``."""
+        files = []
+        for name, kind in (("camera", "camera_info"), ("mount", "mount")):
+            path = self._files[name]
+            if not path:
+                path, own = drone_config(gcs_drone, kind)
+                if not own:
+                    self.get_logger().warning(f"no config/{gcs_drone}_{kind}.yaml: using tello1's, distances can be "
+                                              "wrong")
+            files.append(path)
+        camera, mount = files
+        self.cam, self.mount = PinholeCamera.from_yaml(camera), mount_from_yaml(mount)
+        self._cam_base = self.mount.inverse()
+        self._small = msgs.scaled_camera(self.cam, IMAGE_SCALE)
+        self.get_logger().info(f"GCS drone {gcs_drone}: starting {self._tracker_name} (ORB-SLAM3 loads its vocabulary "
+                               f"first), files in {self._workdir}")
+        tracker = make_tracker(self._tracker_name, self.cam, self.fps, self._workdir, realtime=False)
+        self.live = LiveSlam(tracker, self.mount, self._offset)
+        self.tracker = tracker
+
     # ------------------------------------------------------------- subscriptions
     def _on_telemetry(self, m: String) -> None:
         try:
             d = json.loads(m.data)
-            item = (float(d["t"]), dict(d["state"]))
+            item = (float(d["t"]), dict(d["state"]), d.get("drone"))
         except (ValueError, KeyError, TypeError) as e:
             self.get_logger().warning(f"unreadable telemetry: {e!r}", throttle_duration_sec=5.0)
             return
@@ -150,8 +164,17 @@ class SlamNode(Node):
                 telemetry, image = list(self._telemetry), self._image
                 self._telemetry.clear()
                 self._image = None
+            if self.live is None:                   # no calibration yet: images wait for the drone's name
+                drone = next((d for _, _, d in telemetry if d), None)
+                if drone is None:
+                    continue
+                try:
+                    self._setup(str(drone))
+                except Exception as e:
+                    self.get_logger().fatal(f"cannot start SLAM for {drone}: {type(e).__name__}: {e}")
+                    return
             try:
-                for t, state in telemetry:
+                for t, state, _ in telemetry:
                     self.live.add_telemetry(t, state)
                 if image is not None:
                     img = cv2.imdecode(np.frombuffer(image[1], np.uint8), cv2.IMREAD_COLOR)
@@ -249,7 +272,8 @@ class SlamNode(Node):
             self._stop = True
             self._cond.notify()
         self._worker.join(timeout=3)
-        self.tracker.close()
+        if self.tracker is not None:
+            self.tracker.close()
         super().destroy_node()
 
 

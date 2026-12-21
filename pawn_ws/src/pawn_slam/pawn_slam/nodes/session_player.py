@@ -1,8 +1,9 @@
 """ROS node: plays a GCS recording on the bridge's topics at the recorded rate, to run the live system without a drone.
 
-    ros2 run pawn_slam session_player <session> --flight 1
+    ros2 run pawn_slam session_player <session> --flight 1 --drone-id 1
 
-Stamps are the recorded times. Waits for a subscriber to the images (and a moment more) before it starts; exits at
+Publishes under /drone_<drone-id>; the telemetry names the GCS drone that recorded it, whose calibration slam_node
+uses. Stamps are the recorded times. Waits for a subscriber to the images (and a moment more) before it starts; exits at
 the end.
 """
 from __future__ import annotations
@@ -21,7 +22,7 @@ from std_msgs.msg import String
 
 from ..offline.session import Session
 from ..ros import msgs
-from .common import image_topic, telemetry_msg, telemetry_topic
+from .common import image_topic, namespace, telemetry_msg, telemetry_topic
 
 
 def events(s: Session, t0: float, t1: float):
@@ -48,7 +49,7 @@ def main(argv=None) -> None:
     ap.add_argument("session")
     ap.add_argument("--flight", type=int, help="only flight N (1-based)")
     ap.add_argument("--rate", type=float, default=1.0, help="playback speed (default 1: as recorded)")
-    ap.add_argument("--drone", help="play it as this drone (default: the one that recorded it)")
+    ap.add_argument("--drone-id", type=int, default=1, help="play it as drone number N: /drone_N (default 1)")
     ap.add_argument("--no-wait", action="store_true", help="do not wait for a subscriber")
     a = ap.parse_args(remove_ros_args(argv)[1:] if argv is not None else remove_ros_args()[1:])
     s = Session(a.session)
@@ -58,7 +59,7 @@ def main(argv=None) -> None:
     if a.flight:
         f = s.flights()[a.flight - 1]
         t0, t1 = f.t_start, f.t_end
-    ns = a.drone or s.meta.get("drone", "tello1")
+    ns = namespace(a.drone_id)
 
     rclpy.init()
     node = rclpy.create_node("session_player")

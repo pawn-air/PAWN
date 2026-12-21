@@ -132,10 +132,10 @@ def test_track_cli_writes_bag(tmp_path):
     assert main(["synthetic:forward_back", "-o", str(out), "--step", "6", "--camera", str(cam_yaml),
                  "--bag", "--bag-scale", "1.0"]) == 0
     topics = {topic for topic, _, _ in read_bag(out / "bag")}
-    assert topics == {"/tf", "/tello1/slam/pose", "/tello1/slam/path", "/tello1/slam/map_points",
-                      "/tello1/slam/debug_image", "/tello1/slam/camera_info",
-                      "/tello1/reference/pose", "/tello1/reference/path"}
-    img = next(m for topic, m, _ in read_bag(out / "bag", topics=["/tello1/slam/debug_image"]))
+    assert topics == {"/tf", "/drone_1/slam/pose", "/drone_1/slam/path", "/drone_1/slam/map_points",
+                      "/drone_1/slam/debug_image", "/drone_1/slam/camera_info",
+                      "/drone_1/reference/pose", "/drone_1/reference/path"}
+    img = next(m for topic, m, _ in read_bag(out / "bag", topics=["/drone_1/slam/debug_image"]))
     assert (img.width, img.height, img.encoding) == (480, 360, "bgr8")
     assert (out / "track.png").exists() and (out / "map0.tum").exists()
 

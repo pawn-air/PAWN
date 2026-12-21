@@ -17,6 +17,7 @@ from .config import AppConfig, Settings
 from .core.bus import EventBus
 from .core.node import DroneNode
 from .core.recorder import Recorder, SessionIndex
+from .core.ros_feedback import RosFeedbackStore
 
 log = logging.getLogger("pawn.app")
 VERSION = "3.0.0"
@@ -33,6 +34,7 @@ class GcsApp:
         self.clients = 0
         self.events: deque = deque(maxlen=2000)   # everything the log panel shows, for late joiners
         self.started = time.time()
+        self.ros_feedback = RosFeedbackStore()
         self._jpeg: dict[str, tuple[int, bytes]] = {}
         self._jpeg_lock = threading.Lock()
         self.bus.subscribe("event", lambda t, d: self.events.append({"type": "event", **d, "t": time.time()}))

@@ -1,6 +1,6 @@
 """ROS node: one map from all drones (mapping/global_map.py), from the topics of their slam_nodes.
 
-    ros2 run pawn_slam global_map_node --ros-args -p drones:="[tello1, tello2]"
+    ros2 run pawn_slam global_map_node --ros-args -p drones:="[drone_1, drone_2]"
 
 Frame ``world`` is the global frame: the world of the first drone. Publishes:
 
@@ -44,7 +44,7 @@ WORLD = "world"
 class GlobalMapNode(Node):
     def __init__(self, **kw) -> None:
         super().__init__("global_map_node", **kw)
-        self.drones = list(self.declare_parameter("drones", ["tello1"]).value)
+        self.drones = list(self.declare_parameter("drones", ["drone_1"]).value)
         voxel = float(self.declare_parameter("voxel", 0.05).value)
         self.output = Path(self.declare_parameter("output", str(Path.home() / "pawn_maps")).value).expanduser()
         self.map = GlobalMap(self.drones, voxel)

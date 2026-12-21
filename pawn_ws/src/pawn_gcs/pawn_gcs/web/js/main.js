@@ -7,6 +7,11 @@ import './tabs/console.js';
 import './tabs/telemetry.js';
 import './tabs/review.js';
 import './tabs/settings.js';
+import './tabs/vision.js';
+import './tabs/autonomy.js';
+import './tabs/map.js';
+
+store.rosState ||= {};
 
 // ------------------------------------------------------------- tabs
 $$('.tab').forEach(t => t.onclick = () => {
@@ -101,6 +106,7 @@ $('#evExport').onclick = () => {
 
 // ------------------------------------------------------------- wiring
 on('hello', async (d) => {
+  store.rosState = { ...(d.ros_state || {}) };
   $('#simBadge').classList.toggle('hidden', !d.sim);
   evBox.replaceChildren(); evLines.length = 0;
   (d.events || []).forEach(addEvent);
@@ -116,6 +122,7 @@ on('command', (c) => addEvent({ type: 'command', ...c }));
 on('tello', (m) => addEvent({ type: 'tello', ...m }));
 on('link', () => { renderFleet(); renderLink(); });
 on('recording', (r) => { const d = store.drones[r.drone]; if (d) d.recording = r; renderLink(); });
+on('ros_state', (d) => { if (d?.drone) { store.rosState ||= {}; store.rosState[d.drone] = d; } });
 on('ws', (ok) => { $('#tsWs').textContent = ok ? '…' : 'OFFLINE'; $('#tsWs').style.color = ok ? '' : 'var(--danger)'; if (!ok) toast('Lost connection to GCS server — retrying', 'error'); });
 on('latency', (ms) => { $('#tsWs').textContent = `${Math.round(ms)}ms`; $('#tsWs').style.color = ''; });
 

@@ -1,0 +1,9 @@
+name: pawn-tello
+
+services:
+  gcs:
+    network_mode: host
+    ports: !reset []
+    command: ["python", "-m", "pawn_gcs", "--host", "127.0.0.1", "--port", "8081", "--no-browser"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8081/api/meta', timeout=3).close()"]

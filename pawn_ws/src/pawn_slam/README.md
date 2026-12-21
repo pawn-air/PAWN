@@ -51,7 +51,7 @@ config/
   sim_*.yaml               the same for the GCS simulator's drones
 rviz/
   offline_slam.rviz  RViz2 view of a live run or a `track --bag` replay
-  two_drones.rviz    the global map with tello1 and tello2
+  two_drones.rviz    the global map with drone_1 and drone_2
 launch/
   live_slam.launch.py  bridge or player + slam_node for each drone, global_map_node, RViz
 backends/orbslam3/   pawn_orbslam3 driver (C++, links ORB-SLAM3: GPLv3) + the ORB-SLAM3 patch it needs
@@ -222,24 +222,30 @@ points the median depth error is 0.8 %, with 6 % outliers (> 10 %).
 cd pawn_ws && colcon build --packages-select pawn_slam && source install/setup.bash
 ros2 launch pawn_slam live_slam.launch.py                                   # GCS running (./start.sh), Connect pressed
 ros2 launch pawn_slam live_slam.launch.py session:=<recording folder> flight:=1             # no drone needed
-ros2 launch pawn_slam live_slam.launch.py drone:=sim1                       # GCS started with ./start.sh --sim
-ros2 launch pawn_slam live_slam.launch.py drone:=tello1,tello2              # two drones, one global map
-ros2 launch pawn_slam live_slam.launch.py drone:=tello1,tello2 session:=<folder>,<folder> flight:=1,1
+ros2 launch pawn_slam live_slam.launch.py drone_id:=1,2                     # two drones, one global map
+ros2 launch pawn_slam live_slam.launch.py drone_id:=1,2 session:=<folder>,<folder> flight:=1,1
 ```
 
-`gcs_bridge` listens to the GCS's WebSockets and republishes `/tello1/camera/image_raw/compressed` and
-`/tello1/telemetry` (JSON, the state packet as received). It has no way to send anything to the GCS or the drone, and
-the GCS is unchanged. `slam_node` runs ORB-SLAM3 and the telemetry fusion and publishes the same topics as the bags
-below, in metres, plus `/tello1/slam/status` (JSON: state, map, scale, and whether the position comes from SLAM or is
+In the whole PAWN stack `pawn_bringup`'s `bringup.launch.py` starts this launch file (see `docs/LOCAL_INTEGRATION.md`).
+
+Drone n runs under the ROS namespace `/drone_<n>`, as everywhere in PAWN. Its GCS id (tello1, sim1 ...) is separate:
+`gcs_bridge` asks the GCS which drone is number n (`tello<n>`, or `sim<n>` when the GCS runs its simulator) unless
+`gcs_drone:=` names it, and `slam_node` takes the calibration of the drone the telemetry names.
+
+`gcs_bridge` listens to the GCS's WebSockets and republishes `/drone_1/camera/image_raw/compressed` and
+`/drone_1/telemetry` (JSON, the state packet as received). It has no way to send anything to the GCS or the drone, and
+the GCS is unchanged; it only reads `/api/status` once to find the drone. (`pawn_gcs_bridge`, the stack's other
+bridge, is a different program: it also forwards the autopilot's commands.) `slam_node` runs ORB-SLAM3 and the
+telemetry fusion and publishes the same topics as the bags below, in metres, plus `/drone_1/slam/status` (JSON: state, map, scale, and whether the position comes from SLAM or is
 dead reckoned). Start it while the drone stands on the ground: `world` x is its heading at that moment. Its
 `time_offset` parameter (telemetry minus image time, default 0.03 s, the mean of two flights) replaces the offline
 estimate.
 
 Checked 2026-12-19: image to pose ~90 ms (most of it waiting for the next telemetry packet), no images dropped, also with
-both recordings played at once as tello1 and tello2 (tello2 was placed about 10 s after the start). Not flown
+both recordings played at once as two drones (the second was placed about 10 s after the start). Not flown
 live yet.
 
-Each drone uses `config/<drone>_camera_info.yaml` and `config/<drone>_mount.yaml`; without them `slam_node` warns and takes
+Each drone uses `config/<GCS id>_camera_info.yaml` and `config/<GCS id>_mount.yaml`; without them `slam_node` warns and takes
 tello1's, and distances can be wrong. A second Tello needs its own calibration.
 
 SLAM can report a good track and be wrong. If the telemetry moved clearly over the last 2 s and SLAM did not follow,
@@ -267,13 +273,13 @@ rviz2 -d rviz/offline_slam.rviz                   # terminal 2 (installed: share
 ~/.venvs/pawn-viz/bin/rerun /tmp/vo_real/bag/*.mcap   # or Rerun (pip venv), no ROS needed to view
 ```
 
-| topic (`tello1` = the session's drone id, `--ns`) | type | |
+| topic (`drone_1` by default, `--ns`) | type | |
 |---|---|---|
-| `/tf` | TFMessage | `world` -> `tello1/base_link` (tracker) -> `tello1/camera_optical_frame` (mount) |
-| `/tello1/slam/pose`, `/tello1/slam/path` | PoseStamped, Path | tracker, aligned (path: current map) |
-| `/tello1/slam/map_points` | PointCloud2 | the current map's points, at each keyframe |
-| `/tello1/slam/debug_image` + `camera_info` | Image (bgr8) | keypoints and tracker state drawn, half size |
-| `/tello1/reference/pose`, `/tello1/reference/path` | PoseStamped, Path | ground truth or telemetry track |
+| `/tf` | TFMessage | `world` -> `drone_1/base_link` (tracker) -> `drone_1/camera_optical_frame` (mount) |
+| `/drone_1/slam/pose`, `/drone_1/slam/path` | PoseStamped, Path | tracker, aligned (path: current map) |
+| `/drone_1/slam/map_points` | PointCloud2 | the current map's points, at each keyframe |
+| `/drone_1/slam/debug_image` + `camera_info` | Image (bgr8) | keypoints and tracker state drawn, half size |
+| `/drone_1/reference/pose`, `/drone_1/reference/path` | PoseStamped, Path | ground truth or telemetry track |
 
 RViz shows blue = reference, orange = tracker. Raw images make ~5 MB per second of flight; `--bag-jpeg` writes
 JPEG (`debug_image/compressed`, ~10x smaller), which Rerun reads directly and RViz only with

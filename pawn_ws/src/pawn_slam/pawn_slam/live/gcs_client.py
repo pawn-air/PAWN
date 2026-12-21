@@ -2,6 +2,7 @@
 
     /ws                 JSON batches; topic "telemetry": {"drone", "t" (unix s), "state" {...}, "raw", "rc"}
     /ws/video/{drone}   uint32 frame id, float64 unix ms (both little-endian), JPEG
+    /api/status         (HTTP GET, once) the drones of the GCS, to find which GCS id drone number n has
 
 It only ever receives. There is deliberately no send path in this file: the GCS is flown by a human, and nothing
 on the SLAM side may reach the drone through it. (The WebSocket library still answers the protocol's own pings.)
@@ -14,12 +15,30 @@ import json
 import logging
 import struct
 import threading
+import urllib.request
 from typing import Callable
 
 import websockets
 
 log = logging.getLogger("pawn_slam.gcs_client")
 _VIDEO_HEADER = struct.Struct("<Id")
+
+
+def pick_drone(status: dict, drone_id: int) -> str | None:
+    """The GCS id of drone number ``drone_id`` from the GCS's ``/api/status``: tello<n> (sim<n> when the GCS runs its
+    simulator) if it exists, else the n-th drone of the list, else None."""
+    ids = [str(d["id"]) for d in status.get("drones") or [] if isinstance(d, dict) and d.get("id")]
+    order = ("sim", "tello") if status.get("sim") else ("tello", "sim")
+    for prefix in order:
+        if f"{prefix}{drone_id}" in ids:
+            return f"{prefix}{drone_id}"
+    return ids[drone_id - 1] if 0 < drone_id <= len(ids) else None
+
+
+def fetch_status(url: str, timeout: float = 3.0) -> dict:
+    """GET ``/api/status`` of the GCS (a read, like the WebSockets: it changes nothing there)."""
+    with urllib.request.urlopen(url.rstrip("/") + "/api/status", timeout=timeout) as r:
+        return json.loads(r.read())
 
 
 class GcsClient:

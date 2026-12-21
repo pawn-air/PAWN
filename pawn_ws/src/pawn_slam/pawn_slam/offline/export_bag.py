@@ -2,7 +2,7 @@
 
 Everything is in the reference's ``world`` frame. Each map is first Sim(3)-aligned to the reference, as in track.png,
 because a monocular tracker's own frame and scale are arbitrary. Maps that could not be aligned are left out.
-Topics, with ``ns`` the drone id (e.g. tello1):
+Topics, with ``ns`` the ROS namespace (default drone_1, as the live nodes):
 
     /tf                       world -> ns/base_link (tracker, aligned); ns/base_link -> ns/camera_optical_frame (mount)
     /ns/slam/pose             PoseStamped  base_link in world (tracker, aligned)

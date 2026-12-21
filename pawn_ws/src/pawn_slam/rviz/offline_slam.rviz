@@ -1,8 +1,8 @@
-# pawn_slam offline viewer: replay a bag written by `track --bag` (topics under /tello1, fixed frame world).
+# pawn_slam offline viewer: replay a bag written by `track --bag` (topics under /drone_1, fixed frame world).
 #   ros2 bag play OUTPUT/bag
 #   rviz2 -d $(ros2 pkg prefix pawn_slam)/share/pawn_slam/rviz/offline_slam.rviz
 # Blue = reference (telemetry or ground truth), orange = tracker (Sim(3)-aligned to the reference per map).
-# For another drone namespace edit the topics in the Displays panel (or pass --ns tello1 to track).
+# For another drone namespace edit the topics in the Displays panel (or pass --ns drone_1 to track).
 Panels:
   - Class: rviz_common/Displays
     Help Height: 78
@@ -79,7 +79,7 @@ Visualization Manager:
         Filter size: 10
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /tello1/reference/path
+        Value: /drone_1/reference/path
       Value: true
     - Alpha: 1
       Axes Length: 1
@@ -99,7 +99,7 @@ Visualization Manager:
         Filter size: 10
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /tello1/reference/pose
+        Value: /drone_1/reference/pose
       Value: true
     - Alpha: 1
       Buffer Length: 1
@@ -121,7 +121,7 @@ Visualization Manager:
         Filter size: 10
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /tello1/slam/path
+        Value: /drone_1/slam/path
       Value: true
     - Alpha: 1
       Autocompute Intensity Bounds: true
@@ -151,7 +151,7 @@ Visualization Manager:
         Filter size: 10
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /tello1/slam/map_points
+        Value: /drone_1/slam/map_points
       Use Fixed Frame: true
       Use rainbow: true
       Value: true
@@ -200,7 +200,7 @@ Visualization Manager:
         Filter size: 10
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /tello1/slam/debug_image
+        Value: /drone_1/slam/debug_image
       Value: true
   Enabled: true
   Global Options:

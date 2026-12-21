@@ -44,16 +44,18 @@ def spin_until(ex, cond, timeout=15.0):
 
 def test_bridge_republishes_and_cannot_send(ros):
     gcs = FakeGcs()
-    bridge = GcsBridge(parameter_overrides=[Parameter("url", value=f"http://127.0.0.1:{gcs.port}")])
+    # gcs_drone given: the fake GCS has no /api/status (pick_drone is tested in test_live)
+    bridge = GcsBridge(parameter_overrides=[Parameter("url", value=f"http://127.0.0.1:{gcs.port}"),
+                                            Parameter("drone_id", value=1), Parameter("gcs_drone", value="tello1")])
     probe = rclpy.create_node("probe")
     img, tel = [], []
-    probe.create_subscription(CompressedImage, image_topic("tello1"), img.append, 10)
-    probe.create_subscription(String, telemetry_topic("tello1"), tel.append, 10)
+    probe.create_subscription(CompressedImage, image_topic("drone_1"), img.append, 10)
+    probe.create_subscription(String, telemetry_topic("drone_1"), tel.append, 10)
     ros.add_node(probe)
     ros.add_node(bridge)
     try:
         spin_until(ros, lambda: len(img) > 3 and len(tel) > 3)
-        assert bytes(img[0].data) == b"JPEG" and img[0].header.frame_id == "tello1/camera_optical_frame"
+        assert bytes(img[0].data) == b"JPEG" and img[0].header.frame_id == "drone_1/camera_optical_frame"
         assert msgs.to_sec(img[0].header.stamp) >= 200.0
         d = json.loads(tel[0].data)
         assert d["drone"] == "tello1" and d["t"] == 100.0 + d["state"]["h"]
@@ -75,12 +77,12 @@ def test_slam_node_publishes_metric_poses(ros, tmp_path):
         tracker="reference", camera=str(tmp_path / "cam.yaml"), workdir=str(tmp_path), time_offset=0.0).items()])
     probe = rclpy.create_node("probe")
     poses, status, landmarks, keyframes = [], [], [], []
-    probe.create_subscription(PoseStamped, "/tello1/slam/pose", poses.append, 200)
-    probe.create_subscription(String, "/tello1/slam/status", lambda m: status.append(json.loads(m.data)), 200)
-    probe.create_subscription(PointCloud2, "/tello1/slam/landmarks", landmarks.append, 200)
-    probe.create_subscription(PointCloud2, "/tello1/slam/keyframe", keyframes.append, 200)
-    pub_i = probe.create_publisher(CompressedImage, image_topic("tello1"), 5)
-    pub_t = probe.create_publisher(String, telemetry_topic("tello1"), 50)
+    probe.create_subscription(PoseStamped, "/drone_1/slam/pose", poses.append, 200)
+    probe.create_subscription(String, "/drone_1/slam/status", lambda m: status.append(json.loads(m.data)), 200)
+    probe.create_subscription(PointCloud2, "/drone_1/slam/landmarks", landmarks.append, 200)
+    probe.create_subscription(PointCloud2, "/drone_1/slam/keyframe", keyframes.append, 200)
+    pub_i = probe.create_publisher(CompressedImage, image_topic("drone_1"), 5)
+    pub_t = probe.create_publisher(String, telemetry_topic("drone_1"), 50)
     ros.add_node(probe)
     ros.add_node(node)
     try:
@@ -90,7 +92,7 @@ def test_slam_node_publishes_metric_poses(ros, tmp_path):
             if t > 6.0:
                 break
             while k < len(tel) and tel.t[k] <= t + 0.2:         # ahead, so that no pose waits for telemetry
-                pub_t.publish(telemetry_msg({"t": tel.t[k], "state": {f: tel[f][k] for f in FIELDS}}))
+                pub_t.publish(telemetry_msg({"drone": "tello1", "t": tel.t[k], "state": {f: tel[f][k] for f in FIELDS}}))
                 k += 1
             pub_i.publish(msgs.compressed_image(t, "c", cv2.imencode(".jpg", gray)[1].tobytes()))
             sent += 1
@@ -121,7 +123,7 @@ def test_global_map_node_connects_two_drones(ros, tmp_path):
     from pawn_slam.nodes.global_map_node import GlobalMapNode
     from test_mapping import World, start
 
-    w, S = World(), {"tello1": start(0, 0, 0), "tello2": start(0.5, -1.0, 40)}
+    w, S = World(), {"drone_1": start(0, 0, 0), "drone_2": start(0.5, -1.0, 40)}
     node = GlobalMapNode(parameter_overrides=[Parameter("drones", value=list(S)), Parameter("output", value=str(tmp_path))])
     probe = rclpy.create_node("probe")
     latched = QoSProfile(depth=5, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -140,21 +142,21 @@ def test_global_map_node_connects_two_drones(ros, tmp_path):
             lm = w.landmarks(st)
             pubs[d, "landmarks"].publish(msgs.descriptor_cloud(1.0, f"{d}/world", lm.xyz, lm.des))
         spin_until(ros, lambda: status and status[-1]["points"] > 0)
-        assert status[-1]["drones"]["tello1"]["placed"] and not status[-1]["drones"]["tello2"]["placed"]
+        assert status[-1]["drones"]["drone_1"]["placed"] and not status[-1]["drones"]["drone_2"]["placed"]
         for k in range(4):
-            f, T = w.keyframe(S["tello2"], Pose(np.eye(3), [0.3 * k, 0, 1.0]))
+            f, T = w.keyframe(S["drone_2"], Pose(np.eye(3), [0.3 * k, 0, 1.0]))
             a = msgs.descriptor_cloud(2.0 + k, "c", np.column_stack([f.xn, np.ones(len(f))]), f.des)
-            b = msgs.pose_stamped(2.0 + k, "tello2/world", T)
+            b = msgs.pose_stamped(2.0 + k, "drone_2/world", T)
             for name, m in ((("keyframe", a), ("keyframe_pose", b)) if k % 2 else (("keyframe_pose", b), ("keyframe", a))):
-                pubs["tello2", name].publish(m)
-        spin_until(ros, lambda: status[-1]["drones"]["tello2"]["placed"])
-        spin_until(ros, lambda: tf and any(x.child_frame_id == "tello2/world" for x in tf[-1].transforms))
-        t = next(x for x in tf[-1].transforms if x.child_frame_id == "tello2/world")
+                pubs["drone_2", name].publish(m)
+        spin_until(ros, lambda: status[-1]["drones"]["drone_2"]["placed"])
+        spin_until(ros, lambda: tf and any(x.child_frame_id == "drone_2/world" for x in tf[-1].transforms))
+        t = next(x for x in tf[-1].transforms if x.child_frame_id == "drone_2/world")
         assert t.header.frame_id == "world"
         got = msgs.from_pose_msg(msgs.pose_msg(Pose.from_quat(
             [t.transform.translation.x, t.transform.translation.y, t.transform.translation.z],
             [t.transform.rotation.x, t.transform.rotation.y, t.transform.rotation.z, t.transform.rotation.w])))
-        assert np.linalg.norm(got.t - S["tello2"].t) < 0.06 and np.allclose(got.R, S["tello2"].R, atol=0.02)
+        assert np.linalg.norm(got.t - S["drone_2"].t) < 0.06 and np.allclose(got.R, S["drone_2"].R, atol=0.02)
         answer = save.call_async(Trigger.Request())
         spin_until(ros, answer.done)
         assert answer.result().success, answer.result().message

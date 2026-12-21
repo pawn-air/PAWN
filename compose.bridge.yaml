@@ -1,0 +1,40 @@
+services:
+  bridge:
+    build:
+      context: ./docker
+      dockerfile: ros-package/Dockerfile
+      args:
+        PAWN_PACKAGE: ${PAWN_BRIDGE_PACKAGE:-pawn_gcs_bridge}
+      additional_contexts:
+        pawn_interfaces_source: ./pawn_ws/src/pawn_interfaces
+        pawn_bringup_source: ./pawn_ws/src/pawn_bringup
+        pawn_package_source: ${PAWN_BRIDGE_SOURCE:-./pawn_ws/src/pawn_gcs_bridge}
+    init: true
+    environment:
+      ROS_DOMAIN_ID: "${PAWN_ROS_DOMAIN_ID:-0}"
+      PAWN_GCS_URL: "${PAWN_GCS_URL:-http://gcs:8080}"
+    depends_on:
+      gcs:
+        condition: service_healthy
+    command:
+      - ros2
+      - launch
+      - pawn_bringup
+      - bringup.launch.py
+      - role:=bridge
+      - "bridge_package:=${PAWN_BRIDGE_PACKAGE:-pawn_gcs_bridge}"
+      - "bridge_launch:=${PAWN_BRIDGE_LAUNCH:-gcs_bridge.launch.py}"
+
+  ros-core:
+    command:
+      - ros2
+      - launch
+      - pawn_bringup
+      - bringup.launch.py
+      - role:=ros-core
+    # pawn_slam listens to the GCS itself (video + telemetry on the GCS clock; it sends nothing)
+    environment:
+      PAWN_GCS_URL: "${PAWN_GCS_URL:-http://gcs:8080}"
+    depends_on:
+      gcs:
+        condition: service_healthy

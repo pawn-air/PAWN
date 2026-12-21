@@ -90,9 +90,9 @@ def _source(args, cam: PinholeCamera) -> _Source:
         from ..synthetic.scene import SyntheticSequence
         seq = SyntheticSequence.make(cam, args.source.split(":", 1)[1], fps=30.0 / args.step, T_base_cam=mount)
         gt = {round(t, 6): T_wb for t, T_wb in seq.trajectory}
-        # the synthetic camera and mount are tello1's: same topic names, so the same RViz config works
+        # the synthetic camera and mount are tello1's; topics under drone_1 as live, so the same RViz config works
         return _Source(args.source, seq.frames(), lambda t: gt.get(round(t, 6)), "ground truth",
-                       args.ns or "tello1", mount)
+                       args.ns or "drone_1", mount)
 
     from .session import Session
     from .telemetry_track import telemetry_track
@@ -106,7 +106,7 @@ def _source(args, cam: PinholeCamera) -> _Source:
     buf = telemetry_track(s.telemetry, t0, t1).pose_buffer()
     frames = ((fr.t, fr.image) for fr in s.frames(t0, t1, step=args.step))
     return _Source(label, frames, buf.lookup, "telemetry (rough, not ground truth)",
-                   args.ns or s.meta.get("drone", "tello1"), mount)
+                   args.ns or "drone_1", mount)
 
 
 _STATE_BGR = {TrackState.OK: (0, 220, 0), TrackState.INITIALIZING: (0, 200, 255), TrackState.LOST: (0, 0, 255)}
@@ -145,7 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="reference (OpenCV VO in this package) or orbslam3 (needs scripts/build_orbslam3.sh)")
     ap.add_argument("--fast", action="store_true", help="orbslam3: feed frames as fast as it takes them instead of "
                                                        "at the recorded rate (results then differ from live)")
-    ap.add_argument("--ns", help="drone namespace for bag topics and frames (default: the session's drone id)")
+    ap.add_argument("--ns", help="ROS namespace for bag topics and frames (default drone_1, as live)")
     return ap
 
 

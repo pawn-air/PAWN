@@ -19,7 +19,7 @@ from pawn_slam.tracking.base import Tracker, TrackState
 from test_metric_fusion import fake_tracker
 
 websockets = pytest.importorskip("websockets")
-from pawn_slam.live.gcs_client import GcsClient  # noqa: E402
+from pawn_slam.live.gcs_client import GcsClient, pick_drone  # noqa: E402
 
 MOUNT = base_to_optical(11.6, (0.037, 0.0, 0.0))
 
@@ -180,3 +180,12 @@ def test_gcs_client_only_listens_and_reconnects():
     assert not c._thread.is_alive()
     assert set(gcs.paths) == {"/ws", "/ws/video/tello1"}
     assert gcs.received == []                                  # not one message towards the GCS
+
+
+def test_pick_drone_finds_the_gcs_id_of_drone_n():
+    drones = {"drones": [{"id": "tello1"}, {"id": "sim1"}, {"id": "tello2"}]}
+    assert pick_drone(drones, 1) == "tello1" and pick_drone(drones, 2) == "tello2"
+    assert pick_drone({**drones, "sim": True}, 1) == "sim1"           # the GCS runs its simulator
+    assert pick_drone({"drones": [{"id": "a"}, {"id": "b"}]}, 2) == "b"   # other names: the n-th drone
+    assert pick_drone({"drones": [{"id": "a"}]}, 2) is None
+    assert pick_drone({"drones": []}, 1) is None and pick_drone({}, 1) is None
