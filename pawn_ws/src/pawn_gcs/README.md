@@ -12,7 +12,6 @@ It does three things: shows the video, lets a human fly with the keyboard, and s
 | **Log** | Every command with the drone's reply and RTT, every unsolicited drone message, GCS events |
 | **Safety** | Stick limit (clamped on the GCS), dead-man (sticks → 0 when key input stops), link-lost timeout |
 | **Recording** | While connected: telemetry CSV (parsed fields + raw string + rc sent), events JSONL, `udp.log` (every command-port datagram); video MP4 (every frame once, real frame times) + `frames.csv` (frame → time, same clock as the telemetry CSV) and snapshots on demand. Flight review tab. |
-| **Simulator** | Software-in-the-loop Tello (real UDP protocol, synthetic FPV video) |
 | **Integration** | REST + WebSocket API (`/docs`), raw H.264 UDP relay for SLAM / ROS |
 
 ## Quick start
@@ -20,13 +19,12 @@ It does three things: shows the video, lets a human fly with the keyboard, and s
 Requires **Python 3.9+**.
 
 ```bash
-./start.sh --sim          # simulator (no drone needed)
-./start.sh                # real Tello: join the TELLO-XXXX Wi-Fi first
-start-sim.bat / start.bat # Windows
+./start.sh                # join the TELLO-XXXX Wi-Fi first
+start.bat                 # Windows
 ```
 
 The launcher creates `.venv`, installs `requirements.txt` once, starts the server and opens **http://127.0.0.1:8080**.
-Manual: `pip install -r requirements.txt` then `python -m pawn_gcs [--sim [N]] [--host 0.0.0.0] [--port 8080]`.
+Manual: `pip install -r requirements.txt` then `python -m pawn_gcs [--host 0.0.0.0] [--port 8080]`.
 
 > **Firewall:** the Tello sends telemetry to UDP **8890** and video to UDP **11111** on your PC. See [docs/TELLO_NETWORK.md](docs/TELLO_NETWORK.md).
 
@@ -55,7 +53,7 @@ Nothing else. The drone's own firmware can still land or refuse commands (low ba
 
 ## Türkçe
 
-1. `./start.sh --sim` ile drone'suz dene; gerçek Tello için önce `TELLO-XXXX` Wi-Fi'ına bağlan, `./start.sh`, tarayıcıda **Connect**.
+1. Önce `TELLO-XXXX` Wi-Fi'ına bağlan, `./start.sh`, tarayıcıda **Connect**.
 2. Klavye Mode 2: W/S yükseklik · A/D yaw · ok tuşları ileri-geri / sağ-sol. `T` kalkış, `L` iniş, `Space` hover, `Shift+Space` acil durdurma.
 3. GCS kendi başına hiçbir şey yapmaz: otomatik iniş, kalkış engeli, geofence yok. Stick bırakılınca drone olduğu yerde hover eder.
 4. Sağ sütun ve Telemetry sekmesi drone'un gönderdiği ham veriyi gösterir; Log, her komutu drone'un cevabıyla birlikte gösterir.
@@ -65,13 +63,12 @@ Nothing else. The drone's own firmware can still land or refuse commands (low ba
 ```
 pawn_gcs/
   core/     tello.py (UDP link)  video.py (H.264)  node.py (per-drone: sticks, keepalive)  recorder.py  bus.py
-  sim/      Tello emulator + synthetic camera renderer
   web/      UI (vanilla ES modules, no build step, works offline on the Tello Wi-Fi)
   server.py FastAPI REST + WebSocket     app.py wiring     config.py
 examples/   api_client.py
 tools/      raw_takeoff.py (bare SDK takeoff test, no GCS)
 docs/       ARCHITECTURE.md (how to add modules), API.md, TELLO_NETWORK.md
-tests/      unit + end-to-end tests against the simulator
+tests/      unit tests
 ```
 
 Adding a module (map, mission, vision, autonomy …): see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

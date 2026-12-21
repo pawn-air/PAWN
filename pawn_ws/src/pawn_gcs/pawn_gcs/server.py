@@ -52,7 +52,7 @@ def create_app(cfg: AppConfig) -> FastAPI:
     @api.get("/api/meta")
     def meta():
         return {"state_fields": {k: {"unit": u, "label": l} for k, (u, l) in STATE_FIELDS.items()},
-                "version": VERSION, "sim": cfg.sim}
+                "version": VERSION}
 
     @api.get("/api/events")
     def events(limit: int = 500):

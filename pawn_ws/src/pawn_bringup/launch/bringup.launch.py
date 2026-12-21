@@ -90,7 +90,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "gcs_drone",
             default_value="",
-            description="GCS id of the drone for SLAM (e.g. tello1); empty: ask the GCS (tello<id>, or sim<id>)",
+            description="GCS id of the drone for SLAM (e.g. tello1); empty: ask the GCS (tello<id>)",
         ),
         DeclareLaunchArgument(
             "session",

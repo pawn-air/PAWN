@@ -1,7 +1,7 @@
 """Names shared by the nodes of one drone.
 
 A drone has two names. Its ROS namespace ``ns`` is ``drone_<n>`` (n = 1, 2 ...), as everywhere in PAWN (topics
-``/drone_1/...``, frames ``drone_1/base_link``). Its GCS id (e.g. tello1, sim1) is the name the PAWN GCS gives it; the
+``/drone_1/...``, frames ``drone_1/base_link``). Its GCS id (e.g. tello1) is the name the PAWN GCS gives it; the
 calibration files in config/ are named after it, because they belong to that physical drone.
 
     /ns/camera/image_raw/compressed   CompressedImage  JPEG, stamped with the GCS's frame time

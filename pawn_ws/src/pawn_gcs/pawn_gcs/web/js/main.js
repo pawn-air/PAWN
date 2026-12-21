@@ -107,7 +107,6 @@ $('#evExport').onclick = () => {
 // ------------------------------------------------------------- wiring
 on('hello', async (d) => {
   store.rosState = { ...(d.ros_state || {}) };
-  $('#simBadge').classList.toggle('hidden', !d.sim);
   evBox.replaceChildren(); evLines.length = 0;
   (d.events || []).forEach(addEvent);
   renderFleet(); renderLink();

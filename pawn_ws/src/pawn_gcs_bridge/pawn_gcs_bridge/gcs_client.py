@@ -87,7 +87,7 @@ class PawnGcsHttpClient:
 
 
 def resolve_drone_id(status: dict[str, Any], ros_drone_id: int) -> str | None:
-    """Resolve the pawn_gcs drone identifier (e.g. ``sim1`` or ``tello1``) from ``/api/status``."""
+    """Resolve the pawn_gcs drone identifier (e.g. ``tello1``) from ``/api/status``."""
     drones = status.get("drones")
     ids: list[str] = []
     if isinstance(drones, list):
@@ -98,14 +98,8 @@ def resolve_drone_id(status: dict[str, Any], ros_drone_id: int) -> str | None:
     if not ids:
         return None
 
-    preferred = (
-        [f"sim{ros_drone_id}", f"tello{ros_drone_id}"]
-        if status.get("sim")
-        else [f"tello{ros_drone_id}", f"sim{ros_drone_id}"]
-    )
-    for candidate in preferred:
-        if candidate in ids:
-            return candidate
+    if f"tello{ros_drone_id}" in ids:
+        return f"tello{ros_drone_id}"
 
     idx = ros_drone_id - 1
     if 0 <= idx < len(ids):

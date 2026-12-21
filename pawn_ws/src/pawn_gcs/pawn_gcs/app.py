@@ -30,7 +30,6 @@ class GcsApp:
         self.settings = Settings(cfg.data_dir / "settings.json")
         self.sessions = SessionIndex(cfg.recordings_dir)
         self.nodes: dict[str, DroneNode] = {}
-        self.sims: list = []
         self.clients = 0
         self.events: deque = deque(maxlen=2000)   # everything the log panel shows, for late joiners
         self.started = time.time()
@@ -47,23 +46,12 @@ class GcsApp:
 
     async def start(self) -> None:
         self.bus.bind_loop(asyncio.get_running_loop())
-        if self.cfg.sim:
-            from .sim.tello_sim import SimTello
-            for i, d in enumerate(self.cfg.drones):
-                sim = SimTello(cmd_port=d.cmd_port, state_port=d.state_port, video_port=d.video_port,
-                               start_xy=(0.0, 1.5 * i), name=d.id)
-                await sim.start("127.0.0.1")
-                self.sims.append(sim)
         for d in self.cfg.drones:
             node = DroneNode(d, self.bus, self.settings)
             node.recorder = Recorder(node, self.cfg.recordings_dir, self.settings)
             await node.start()
             self.nodes[d.id] = node
-        self.bus.event(f"PAWN GCS {VERSION} ready - {len(self.nodes)} drone(s)" + (" [SIMULATION]" if self.cfg.sim else ""),
-                       "success")
-        if self.cfg.sim:
-            for n in self.nodes.values():
-                asyncio.ensure_future(n.connect())
+        self.bus.event(f"PAWN GCS {VERSION} ready - {len(self.nodes)} drone(s)", "success")
 
     async def stop(self) -> None:
         for n in self.nodes.values():
@@ -71,8 +59,6 @@ class GcsApp:
                 n.recorder.stop_log()
                 n.recorder.flush()
             await n.stop()
-        for s in self.sims:
-            await s.stop()
 
     def node(self, drone_id: str) -> DroneNode:
         if drone_id not in self.nodes:
@@ -93,5 +79,5 @@ class GcsApp:
         return data
 
     def status(self) -> dict:
-        return {"version": VERSION, "sim": self.cfg.sim, "uptime": round(time.time() - self.started),
+        return {"version": VERSION, "uptime": round(time.time() - self.started),
                 "clients": self.clients, "drones": [n.status() for n in self.nodes.values()]}

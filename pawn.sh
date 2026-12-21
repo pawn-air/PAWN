@@ -2,14 +2,13 @@
 # One command: build the workspace, start the GCS, run SLAM + bridge + RViz.
 #
 #   ./pawn.sh                     real Tello (connect to TELLO-XXXX Wi-Fi first, then Connect in the GCS)
-#   ./pawn.sh sim [N]             GCS simulator with N drones (default 1); ROS stack follows drone_id (default 1)
 #   ./pawn.sh replay <session> [flight]
 #                                 replay a recording, no GCS (name from pawn_ws/src/pawn_gcs/recordings or a path)
 #
 # Options (before the mode):  --no-build   skip colcon build
 #                             --no-rviz    no RViz window
 # Anything of the form key:=value is passed to pawn_bringup, e.g.
-#   ./pawn.sh sim enable_autopilot:=true
+#   ./pawn.sh enable_autopilot:=true
 #   ./pawn.sh enable_vision:=true        (vision needs torch; off by default)
 # Env: PAWN_GCS_PORT (default 8080), PAWN_GCS_ARGS (extra GCS args, e.g. "--no-browser").
 # Ctrl+C stops everything this script started.
@@ -32,27 +31,23 @@ while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --no-build) BUILD=0 ;;
     --no-rviz) RVIZ=false ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see ./pawn.sh --help)" ;;
   esac
   shift
 done
 
 MODE=real
-SIM_N=1
 SESSION=""
 FLIGHT=""
 case "${1:-}" in
-  sim)
-    MODE=sim; shift
-    [[ "${1:-}" =~ ^[0-9]+$ ]] && { SIM_N="$1"; shift; } ;;
   replay)
     MODE=replay; shift
     [[ -n "${1:-}" && "$1" != *:=* ]] || die "usage: ./pawn.sh replay <session> [flight]"
     SESSION="$1"; shift
     [[ "${1:-}" =~ ^[0-9]+$ ]] && { FLIGHT="$1"; shift; } ;;
   ""|*:=*) ;;
-  *) die "unknown mode '$1' (real | sim [N] | replay <session> [flight])" ;;
+  *) die "unknown mode '$1' (real | replay <session> [flight])" ;;
 esac
 for a in "$@"; do [[ "$a" == *:=* ]] || die "unexpected argument '$a' (expected key:=value)"; done
 
@@ -94,7 +89,6 @@ if [ "$MODE" != replay ]; then
     say "GCS already running at $GCS_URL, using it"
   else
     GCS_ARGS=(--port "$GCS_PORT")
-    [ "$MODE" = sim ] && GCS_ARGS+=(--sim "$SIM_N")
     read -r -a EXTRA <<<"${PAWN_GCS_ARGS:-}"; GCS_ARGS+=("${EXTRA[@]}")
     say "starting GCS ${GCS_ARGS[*]}  (log: $WS/log/gcs.log)"
     mkdir -p "$WS/log"

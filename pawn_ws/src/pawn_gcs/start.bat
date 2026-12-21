@@ -1,5 +1,5 @@
 @echo off
-REM PAWN GCS launcher (Windows). Usage: start.bat [--sim [N]] [other args]
+REM PAWN GCS launcher (Windows). Usage: start.bat [other args]
 cd /d "%~dp0"
 if not exist .venv (
   echo [pawn] creating virtualenv ^(.venv^) ...

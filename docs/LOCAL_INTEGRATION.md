@@ -9,7 +9,7 @@ Bu doküman `feat/integration` branch'i üzerinde birleştirilmiş tüm alt sist
 | Paket | Kaynak Branch | Rolü |
 | :--- | :--- | :--- |
 | `pawn_interfaces` | `feat/integration` | Ortak ROS 2 mesaj tanımları (`Detection2D.msg`, `Hazard3D.msg`) |
-| `pawn_gcs` | `main` | FastAPI + WebSocket tabanlı Yer Kontrol İstasyonu ve Tello Simülatörü |
+| `pawn_gcs` | `main` | FastAPI + WebSocket tabanlı Yer Kontrol İstasyonu |
 | `pawn_gcs_bridge` | `pawn-autopilot` | `pawn_gcs` ⇄ ROS 2 köprüsü (`camera/image_raw`, `imu/data_raw`, `gcs/battery`, `autopilot/cmd_vel`) |
 | `pawn_slam` | `burkay-slam` | Monoküler ORB-SLAM3 + telemetri ile metrik SLAM (`slam_node`), global harita (`global_map_node`), GCS dinleyicisi ve kayıt oynatıcı. Ayrıntı: `pawn_ws/src/pawn_slam/README.md` |
 | `pawn_vision` | `pawn-vision` | YOLOv11 tabanlı SAR algılama düğümü (`vision/hud_annotated`, `vision/detections_2d`) |
@@ -18,17 +18,17 @@ Bu doküman `feat/integration` branch'i üzerinde birleştirilmiş tüm alt sist
 
 ---
 
-## 2. Hızlı Başlatma (Simülatör veya Gerçek Tello ile)
+## 2. Hızlı Başlatma (Gerçek Tello ile)
 
 `<PAWN_ROOT>`, yerel olarak klonlanan PAWN depo kök dizinini ifade eder. İki ayrı terminal açın:
 
 ### Terminal 1 — Yer Kontrol İstasyonu (`pawn_gcs`)
-Simülatör modunda başlatmak için:
+DJI Tello Wi-Fi ağına bağlıyken:
 ```bash
 cd <PAWN_ROOT>/pawn_ws/src/pawn_gcs
-./start.sh --sim 1
+./start.sh
 ```
-*(Gerçek DJI Tello Wi-Fi ağına bağlıyken `--sim 1` olmadan `./start.sh` çalıştırın. Tarayıcıda `http://127.0.0.1:8080` açılır.)*
+*(Tarayıcıda `http://127.0.0.1:8080` açılır. İki terminalin işini tek komutta yapmak için repo kökünden `./pawn.sh`.)*
 
 ### Terminal 2 — Birleşik ROS 2 Yığını (`Bridge + SLAM + Vision`)
 ```bash
@@ -55,14 +55,14 @@ Tüm yığını Docker Compose üzerinden tek komutla başlatmak için `<PAWN_RO
 ```bash
 cd <PAWN_ROOT>
 
-# Varsayılan stack (Simülatör + GCS + Bridge + ROS 2 yığını)
+# Sadece GCS (gerçek Tello, http://127.0.0.1:8081)
 ./docker/up.sh
 
-# Autopilot dahil tam otonom stack
-./docker/up.sh --autopilot
+# GCS + Bridge + SLAM + Vision
+./docker/up.sh --bridge
 
-# Gerçek DJI Tello + Bridge modu
-./docker/up.sh --tello --bridge
+# Autopilot dahil
+./docker/up.sh --bridge --autopilot
 ```
 
 ---

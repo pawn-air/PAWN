@@ -1,54 +1,24 @@
 # PAWN Docker ve bringup
 
-## CPU demosu (varsayılan simülatör + köprü)
+## Gerçek Tello ile GCS ve ROS yığını
 
-Repo kökünden tek komutla bütünleşik GCS simülatörü, `pawn_gcs_bridge`, SLAM (`pawn_slam`, `ros-core` servisi) ve Vision servislerini başlat:
-
-```bash
-./docker/up.sh
-```
-
-Aynı mod `--sim` veya `--bridge` ile de açıkça seçilebilir. SLAM, GCS'deki drone'un (ör. `tello1`, `sim1`) kalibrasyonunu `pawn_ws/src/pawn_slam/config/` içinden kendisi seçer. Simülatörün görüntüsü SLAM testi değildir (her karede yeni gürültü var): orada konum yalnızca telemetriden gelir.
-
-Otonom uçuş (`pawn_autopilot`) servisini de dahil etmek için `--autopilot` ekle:
+Docker her zaman gerçek Tello ile çalışır. GCS Linux host ağını kullanır, çünkü Tello telemetriyi (UDP 8890) ve görüntüyü (UDP 11111) doğrudan bilgisayara yollar; arayüz `http://127.0.0.1:8081` adresinde açılır.
 
 ```bash
-./docker/up.sh --autopilot
+./docker/up.sh                        # sadece GCS
+./docker/up.sh --bridge               # GCS + pawn_gcs_bridge + SLAM (pawn_slam, ros-core) + Vision
+./docker/up.sh --bridge --autopilot   # pawn_autopilot da
+./docker/up.sh --bridge --gpu         # Vision NVIDIA üzerinde (NVIDIA Container Toolkit gerekir, CUDA 12.6 PyTorch imajı)
 ```
 
-GCS arayüzü `http://127.0.0.1:8080` adresinde açılır. Tüm servisler repo içindeki yerel `pawn_ws/src/*` dizinlerinden derlenir. `ros-core` imajı ORB-SLAM3'ü `pawn_ws/src/pawn_slam/scripts/build_orbslam3.sh` ile derler (ilk seferde uzun sürer); paralel derleme işi sayısı `PAWN_BUILD_JOBS` ile ayarlanabilir (varsayılan `2`; her ORB-SLAM3 dosyası ~2 GB RAM ister).
-
-## NVIDIA Vision
-
-Uyumlu NVIDIA sürücüsü ve Docker için NVIDIA Container Toolkit hazırsa komuta `--gpu` ekle. Vision için CUDA 12.6 PyTorch imajı derlenir.
+Tello Wi-Fi'ında internet olmadığından imajları önce internet varken `--build-only` ile hazırla, sonra Tello'ya bağlanıp aynı seçenekleri `--offline` ile çalıştır:
 
 ```bash
-./docker/up.sh --gpu
+./docker/up.sh --bridge --build-only
+./docker/up.sh --bridge --offline
 ```
 
-## Gerçek Tello ile GCS ve canlı ROS akışı
-
-İnternet bağlantısı varken GCS imajını hazırla:
-
-```bash
-./docker/up.sh --tello --build-only
-```
-
-Tello Wi-Fi ağına bağlandıktan sonra yerel imajı aç:
-
-```bash
-./docker/up.sh --tello --offline
-```
-
-Canlı GCS, Linux host ağını kullanır ve `http://127.0.0.1:8081` adresinde açılır. Yalnızca `--tello` ile başlatıldığında sadece GCS servisi açılır.
-
-Canlı ROS akışı için `--tello --bridge` seçeneklerini birlikte kullan:
-
-```bash
-./docker/up.sh --tello --bridge
-```
-
-Seçilen imajları internet varken `--build-only` ile hazırla, sonra aynı seçenekleri `--offline` ile çalıştır. Canlı modda köprü, GCS'ye host ağından `http://127.0.0.1:8081` üzerinden erişir. ROS servisleri varsayılan olarak domain 42 kullanır.
+SLAM, GCS'deki drone'un (ör. `tello1`) kalibrasyonunu `pawn_ws/src/pawn_slam/config/` içinden kendisi seçer. Köprü ve SLAM GCS'ye `http://127.0.0.1:8081` üzerinden erişir; ROS servisleri varsayılan olarak domain 42 kullanır. Tüm servisler repo içindeki yerel `pawn_ws/src/*` dizinlerinden derlenir. `ros-core` imajı ORB-SLAM3'ü `pawn_ws/src/pawn_slam/scripts/build_orbslam3.sh` ile derler (ilk seferde uzun sürer); paralel derleme işi sayısı `PAWN_BUILD_JOBS` ile ayarlanabilir (varsayılan `2`; her ORB-SLAM3 dosyası ~2 GB RAM ister). `--tello` eski komutlarla uyum için kabul edilir, bir şey değiştirmez.
 
 ## Köprü ve autopilot ortam değişkenleri
 

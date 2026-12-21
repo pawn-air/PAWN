@@ -1,3 +1,0 @@
-# The GCS simulator's camera (drones sim1, sim2 ...): looks straight ahead, 5 cm above the body (pawn_gcs/sim/tello_sim.py).
-camera_pitch_down_deg: 0.0
-camera_offset_m: [0.0, 0.0, 0.05]

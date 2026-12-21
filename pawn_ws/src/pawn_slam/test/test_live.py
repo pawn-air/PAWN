@@ -183,9 +183,8 @@ def test_gcs_client_only_listens_and_reconnects():
 
 
 def test_pick_drone_finds_the_gcs_id_of_drone_n():
-    drones = {"drones": [{"id": "tello1"}, {"id": "sim1"}, {"id": "tello2"}]}
+    drones = {"drones": [{"id": "x"}, {"id": "tello1"}, {"id": "tello2"}]}
     assert pick_drone(drones, 1) == "tello1" and pick_drone(drones, 2) == "tello2"
-    assert pick_drone({**drones, "sim": True}, 1) == "sim1"           # the GCS runs its simulator
     assert pick_drone({"drones": [{"id": "a"}, {"id": "b"}]}, 2) == "b"   # other names: the n-th drone
     assert pick_drone({"drones": [{"id": "a"}]}, 2) is None
     assert pick_drone({"drones": []}, 1) is None and pick_drone({}, 1) is None

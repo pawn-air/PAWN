@@ -48,7 +48,6 @@ pawn_slam/
 config/
   tello1_camera_info.yaml  Tello 1 intrinsics (9x6 board, 25 mm squares, k3 fixed at 0)
   tello1_mount.yaml        Tello 1 camera tilt (11.6 deg down) and offset (37 mm forward), measured
-  sim_*.yaml               the same for the GCS simulator's drones
 rviz/
   offline_slam.rviz  RViz2 view of a live run or a `track --bag` replay
   two_drones.rviz    the global map with drone_1 and drone_2
@@ -228,8 +227,8 @@ ros2 launch pawn_slam live_slam.launch.py drone_id:=1,2 session:=<folder>,<folde
 
 In the whole PAWN stack `pawn_bringup`'s `bringup.launch.py` starts this launch file (see `docs/LOCAL_INTEGRATION.md`).
 
-Drone n runs under the ROS namespace `/drone_<n>`, as everywhere in PAWN. Its GCS id (tello1, sim1 ...) is separate:
-`gcs_bridge` asks the GCS which drone is number n (`tello<n>`, or `sim<n>` when the GCS runs its simulator) unless
+Drone n runs under the ROS namespace `/drone_<n>`, as everywhere in PAWN. Its GCS id (tello1 ...) is separate:
+`gcs_bridge` asks the GCS which drone is number n (`tello<n>`) unless
 `gcs_drone:=` names it, and `slam_node` takes the calibration of the drone the telemetry names.
 
 `gcs_bridge` listens to the GCS's WebSockets and republishes `/drone_1/camera/image_raw/compressed` and
@@ -252,11 +251,7 @@ SLAM can report a good track and be wrong. If the telemetry moved clearly over t
 `slam_node` warns and the position goes on with the telemetry until the map fits again. On the two recorded flights this
 never triggered (at most 70 % of the limit).
 
-The GCS simulator (`--sim`) tests the connection, not SLAM: its picture has new random noise in every frame, and
-ORB-SLAM3 never starts on it, so the position there is telemetry alone (`"source": "telemetry"` in the status). With the
-noise switched off for a test SLAM started, but was off by 0.25 m RMS (0.8 m with the text the simulator writes into the
-picture). ORB-SLAM3 is multi-threaded, so runs
-differ by a few cm.
+ORB-SLAM3 is multi-threaded, so runs differ by a few cm.
 
 ## Viewing a run (RViz2, Rerun)
 

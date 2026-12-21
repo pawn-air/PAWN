@@ -17,7 +17,6 @@ That needs a sourced ROS 2 environment; the rest does not.
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -64,10 +63,9 @@ def config_path_or_none(name: str) -> Path | None:
 
 
 def drone_config(drone: str, kind: str) -> tuple[Path, bool]:
-    """``config/<drone>_<kind>.yaml`` (kind: camera_info or mount; sim1, sim2 ... share ``sim_``), and True. Without
-    that file: tello1's, and False. Another drone's calibration gives wrong distances, so the caller should say so."""
-    name = "sim" if re.fullmatch(r"sim\d*", drone) else drone
-    path = config_path_or_none(f"{name}_{kind}.yaml")
+    """``config/<drone>_<kind>.yaml`` (kind: camera_info or mount), and True. Without that file: tello1's, and False.
+    Another drone's calibration gives wrong distances, so the caller should say so."""
+    path = config_path_or_none(f"{drone}_{kind}.yaml")
     return (path, True) if path else (config_path(f"tello1_{kind}.yaml"), False)
 
 

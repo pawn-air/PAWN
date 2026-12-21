@@ -41,7 +41,7 @@ def test_rviz_configs_show_the_topics():
 def test_each_drone_uses_its_own_calibration():
     from pawn_slam.common.camera_model import PinholeCamera
     from pawn_slam.offline.track import drone_config
-    for drone, fx, own in (("tello1", 920.8, True), ("sim2", 690.0, True), ("tello9", 920.8, False)):
+    for drone, fx, own in (("tello1", 920.8, True), ("tello9", 920.8, False)):
         path, found = drone_config(drone, "camera_info")
         assert found is own and abs(PinholeCamera.from_yaml(path).fx - fx) < 0.1
         assert drone_config(drone, "mount")[1] is own

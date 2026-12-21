@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PAWN GCS launcher (Linux / macOS). Usage: ./start.sh [--sim [N]] [other args]
+# PAWN GCS launcher (Linux / macOS). Usage: ./start.sh [other args]
 set -e
 cd "$(dirname "$0")"
 PY=${PYTHON:-python3}

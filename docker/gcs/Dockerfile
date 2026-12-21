@@ -20,4 +20,4 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY config.toml ./
 COPY pawn_gcs/ ./pawn_gcs/
 
-CMD ["python", "-m", "pawn_gcs", "--sim", "--host", "0.0.0.0", "--no-browser"]
+CMD ["python", "-m", "pawn_gcs", "--host", "0.0.0.0", "--no-browser"]

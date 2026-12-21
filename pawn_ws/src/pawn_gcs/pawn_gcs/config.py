@@ -44,7 +44,6 @@ class AppConfig:
     data_dir: Path = ROOT / "data"
     recordings_dir: Path = ROOT / "recordings"
     drones: list[DroneConfig] = field(default_factory=lambda: [DroneConfig()])
-    sim: bool = False
 
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -65,6 +64,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
     "recording": {
         "log_on_connect": True,        # telemetry/event log runs while connected
+        "video_on_takeoff": True,      # every takeoff command starts the video recording (if not already running)
         "video_crf": 18,               # H.264 quality of video.mp4 (lower = better, bigger; 18 keeps detail for SLAM)
     },
 }
@@ -127,8 +127,8 @@ class Settings:
             return copy.deepcopy(self._data)
 
 
-def load_config(path: Path | None, sim: bool = False, sim_count: int = 1) -> AppConfig:
-    cfg = AppConfig(sim=sim)
+def load_config(path: Path | None) -> AppConfig:
+    cfg = AppConfig()
     if path and path.exists():
         raw = tomllib.loads(path.read_text("utf-8"))
         srv = raw.get("server", {})
@@ -143,15 +143,4 @@ def load_config(path: Path | None, sim: bool = False, sim_count: int = 1) -> App
         if raw.get("drones"):
             known = {f.name for f in fields(DroneConfig)}  # ignore keys of removed features (home_x ...)
             cfg.drones = [DroneConfig(**{k: v for k, v in d.items() if k in known}) for d in raw["drones"]]
-    if sim:
-        # Simulated drones live on localhost with unique ports so several can run at once.
-        palette = ["#38bdf8", "#f472b6", "#a3e635", "#fbbf24"]
-        cfg.drones = [
-            DroneConfig(
-                id=f"sim{i + 1}", name=f"SimTello {i + 1}", ip="127.0.0.1",
-                cmd_port=18889 + i * 10, bind_ip="127.0.0.1", local_cmd_port=28889 + i * 10,
-                state_port=28890 + i * 10, video_port=31111 + i * 10, color=palette[i % len(palette)],
-            )
-            for i in range(sim_count)
-        ]
     return cfg

@@ -4,8 +4,7 @@
     python packaging/build.py            ->  dist/PAWN-GCS/  +  dist/PAWN-GCS-<os>-<arch>.zip
 
 The folder contains the executable plus config.toml and docs/ next to it, so the team can edit
-the drone list without Python installed. Start with
-``PAWN-GCS --sim`` to try it without a drone.
+the drone list without Python installed.
 """
 import platform
 import shutil
@@ -27,12 +26,6 @@ def main() -> None:
         if (DIST / folder).exists():
             shutil.rmtree(DIST / folder)
         shutil.copytree(ROOT / folder, DIST / folder, ignore=shutil.ignore_patterns("__pycache__"))
-    exe = "PAWN-GCS.exe" if sys.platform == "win32" else "PAWN-GCS"
-    (DIST / ("start-sim.bat" if sys.platform == "win32" else "start-sim.sh")).write_text(
-        f'@echo off\r\ncd /d "%~dp0"\r\n{exe} --sim %*\r\n' if sys.platform == "win32"
-        else f'#!/bin/sh\ncd "$(dirname "$0")"\nexec ./{exe} --sim "$@"\n', "utf-8")
-    if sys.platform != "win32":
-        (DIST / "start-sim.sh").chmod(0o755)
     osname = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
     archive = shutil.make_archive(str(ROOT / "dist" / f"PAWN-GCS-{osname}-{platform.machine().lower()}"), "zip",
                                   ROOT / "dist", "PAWN-GCS")

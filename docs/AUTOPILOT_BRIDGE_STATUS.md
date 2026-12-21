@@ -14,7 +14,7 @@
   * FLU `geometry_msgs/Twist` → Tello RC stick `[lr, fb, ud, yaw]` eşleme (deadband + `stick_limit` clamp).
 * **İstemci & Otomatik ID Çözümleme (`gcs_client.py`):**
   * `PawnGcsHttpClient` (REST) + `/ws` ve `/ws/video/{id}` async akışları.
-  * `resolve_drone_id()`: `/api/status` üzerinden simülatör (`sim1`) ve gerçek Tello (`tello1`) kimliklerini otomatik çözümler.
+  * `resolve_drone_id()`: `/api/status` üzerinden Tello kimliğini (`tello1`) otomatik çözümler.
 * **ROS 2 Düğümü & Launch (`bridge_node.py`, `launch/gcs_bridge.launch.py`):**
   * Yayınlar: `camera/image_raw` (`sensor_msgs/Image`, `bgr8`), `imu/data_raw` (`sensor_msgs/Imu`), `gcs/battery` (`std_msgs/Float32`), `gcs/state_json` (`std_msgs/String`).
   * Dinler: `autopilot/cmd_vel` (`geometry_msgs/Twist`), `autopilot/command` (`std_msgs/String`).
@@ -90,12 +90,12 @@
 
 ### Docker Compose (tek komutla çalıştırma)
 ```bash
-# Varsayılan stack
+# Sadece GCS (gerçek Tello, http://127.0.0.1:8081)
 ./docker/up.sh
 
-# Autopilot dahil tam stack
-./docker/up.sh --autopilot
+# GCS + Bridge + SLAM + Vision
+./docker/up.sh --bridge
 
-# Gerçek Tello + Bridge modu
-./docker/up.sh --tello --bridge
+# Autopilot dahil
+./docker/up.sh --bridge --autopilot
 ```

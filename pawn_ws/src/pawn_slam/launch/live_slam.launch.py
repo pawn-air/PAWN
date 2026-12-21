@@ -6,7 +6,7 @@
     ros2 launch pawn_slam live_slam.launch.py drone_id:=1,2 session:=<folder>,<folder> flight:=1,1
     options: url:=http://127.0.0.1:8080 gcs_drone:=tello1 tracker:=orbslam3 rviz:=true
 
-Drone n runs under /drone_<n>. Which GCS drone that is (tello1, sim1 ...) the bridge asks the GCS, unless gcs_drone:=
+Drone n runs under /drone_<n>. Which GCS drone that is (tello1 ...) the bridge asks the GCS, unless gcs_drone:=
 names it; slam_node takes the calibration of that drone. With one drone its world is the frame ``world``. With
 several, each has ``drone_<n>/world``, and global_map_node connects them to ``world`` once the drones have seen the
 same place.

@@ -27,17 +27,17 @@ class TestAutonomyValidation(unittest.TestCase):
 class TestRosFeedbackStore(unittest.TestCase):
     def test_hud_storage_seq_and_empty_validation(self) -> None:
         store = RosFeedbackStore()
-        self.assertIsNone(store.get_hud("sim1"))
+        self.assertIsNone(store.get_hud("tello1"))
 
         with self.assertRaises(ValueError):
-            store.set_hud("sim1", b"")
+            store.set_hud("tello1", b"")
 
-        seq1 = store.set_hud("sim1", b"\xff\xd8FRAME1\xff\xd9", ts=100.5)
-        seq2 = store.set_hud("sim1", b"\xff\xd8FRAME2\xff\xd9", ts=101.5)
+        seq1 = store.set_hud("tello1", b"\xff\xd8FRAME1\xff\xd9", ts=100.5)
+        seq2 = store.set_hud("tello1", b"\xff\xd8FRAME2\xff\xd9", ts=101.5)
         self.assertEqual(seq1, 1)
         self.assertEqual(seq2, 2)
 
-        hud = store.get_hud("sim1")
+        hud = store.get_hud("tello1")
         self.assertIsNotNone(hud)
         assert hud is not None
         seq, ts, jpeg = hud
@@ -47,24 +47,24 @@ class TestRosFeedbackStore(unittest.TestCase):
 
     def test_state_merging_and_copy_isolation(self) -> None:
         store = RosFeedbackStore()
-        self.assertEqual(store.get_state("sim1"), {})
+        self.assertEqual(store.get_state("tello1"), {})
 
         patch1 = {
             "autopilot_state": "EXPLORE",
             "pose": {"x": 1.0, "y": 2.0, "z": 1.2, "yaw": 0.5},
         }
-        merged1 = store.update_state("sim1", patch1)
+        merged1 = store.update_state("tello1", patch1)
         self.assertEqual(merged1["autopilot_state"], "EXPLORE")
         self.assertIn("updated_at", merged1)
 
         # Mutating caller input or returned dict must not affect stored state
         patch1["pose"]["x"] = 999.0
         merged1["autopilot_state"] = "CORRUPTED"
-        self.assertEqual(store.get_state("sim1")["pose"]["x"], 1.0)
-        self.assertEqual(store.get_state("sim1")["autopilot_state"], "EXPLORE")
+        self.assertEqual(store.get_state("tello1")["pose"]["x"], 1.0)
+        self.assertEqual(store.get_state("tello1")["autopilot_state"], "EXPLORE")
 
         merged2 = store.update_state(
-            "sim1",
+            "tello1",
             {
                 "planned_path": [{"x": 1.0, "y": 2.0, "z": 1.2}],
                 "hazards": [{"type": "FIRE", "x": 3.0, "y": -1.0}],
@@ -80,22 +80,22 @@ class TestRosFeedbackStore(unittest.TestCase):
 
     def test_per_drone_isolation(self) -> None:
         store = RosFeedbackStore()
-        seq_a = store.set_hud("sim1", b"A")
-        seq_b = store.set_hud("sim2", b"B")
+        seq_a = store.set_hud("tello1", b"A")
+        seq_b = store.set_hud("tello2", b"B")
         self.assertEqual(seq_a, 1)
         self.assertEqual(seq_b, 1)
-        self.assertEqual(store.get_hud("sim1")[2], b"A")  # type: ignore[index]
-        self.assertEqual(store.get_hud("sim2")[2], b"B")  # type: ignore[index]
+        self.assertEqual(store.get_hud("tello1")[2], b"A")  # type: ignore[index]
+        self.assertEqual(store.get_hud("tello2")[2], b"B")  # type: ignore[index]
 
-        store.update_state("sim1", {"autopilot_state": "EXPLORE"})
-        store.update_state("sim2", {"autopilot_state": "RTH"})
+        store.update_state("tello1", {"autopilot_state": "EXPLORE"})
+        store.update_state("tello2", {"autopilot_state": "RTH"})
         all_st = store.all_states()
-        self.assertEqual(set(all_st.keys()), {"sim1", "sim2"})
-        self.assertEqual(all_st["sim1"]["autopilot_state"], "EXPLORE")
-        self.assertEqual(all_st["sim2"]["autopilot_state"], "RTH")
+        self.assertEqual(set(all_st.keys()), {"tello1", "tello2"})
+        self.assertEqual(all_st["tello1"]["autopilot_state"], "EXPLORE")
+        self.assertEqual(all_st["tello2"]["autopilot_state"], "RTH")
 
-        all_st["sim1"]["autopilot_state"] = "MUTATED"
-        self.assertEqual(store.get_state("sim1")["autopilot_state"], "EXPLORE")
+        all_st["tello1"]["autopilot_state"] = "MUTATED"
+        self.assertEqual(store.get_state("tello1")["autopilot_state"], "EXPLORE")
 
 
 if __name__ == "__main__":

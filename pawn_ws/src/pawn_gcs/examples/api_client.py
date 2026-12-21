@@ -1,7 +1,7 @@
 """Drive the GCS from a script (REST + WebSocket) - e.g. for experiments or CI.
 
-    python -m pawn_gcs --sim            # in another terminal
-    python examples/api_client.py --drone sim1
+    python -m pawn_gcs                  # in another terminal
+    python examples/api_client.py --drone tello1
 
 Only uses the standard library + `websockets` (installed with uvicorn[standard]).
 """
@@ -37,7 +37,7 @@ async def watch(ws_url):
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:8080")
-    ap.add_argument("--drone", default="sim1")
+    ap.add_argument("--drone", default="tello1")
     a = ap.parse_args()
     base = a.url + "/api"
     watcher = asyncio.create_task(watch(a.url.replace("http", "ws") + "/ws"))

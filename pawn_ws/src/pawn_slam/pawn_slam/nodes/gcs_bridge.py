@@ -3,8 +3,8 @@ it has no subscriptions, no services and no way to send anything to the GCS or t
 
     ros2 run pawn_slam gcs_bridge --ros-args -p drone_id:=1 -p url:=http://127.0.0.1:8080
 
-Publishes under /drone_<drone_id>. Which GCS drone that is (tello1, sim1 ...) comes from ``gcs_drone``, or, left
-empty, from the GCS's drone list (pick_drone): tello<n>, or sim<n> when the GCS runs its simulator.
+Publishes under /drone_<drone_id>. Which GCS drone that is (tello1 ...) comes from ``gcs_drone``, or, left
+empty, from the GCS's drone list (pick_drone): tello<n>.
 """
 from __future__ import annotations
 

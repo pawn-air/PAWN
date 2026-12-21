@@ -45,7 +45,6 @@ export const store = {
   fieldMeta: {},      // field -> {unit, label} (from /api/meta)
   selected: null,
   settings: {},
-  sim: false,
   wsLatency: null,
 };
 export const sel = () => store.drones[store.selected] || null;
@@ -93,7 +92,7 @@ export function connectWS() {
     if (m.topic === 'pong') { store.wsLatency = performance.now() - m.data.t; emit('latency', store.wsLatency); return; }
     if (m.topic === 'hello') {
       const d = m.data;
-      store.sim = d.sim; store.settings = d.settings;
+      store.settings = d.settings;
       for (const dr of d.drones) store.drones[dr.id] = dr;
       let want = null; try { want = localStorage.getItem('pawn.selected'); } catch {}
       if (!store.selected || !store.drones[store.selected]) store.selected = store.drones[want] ? want : d.drones[0]?.id;

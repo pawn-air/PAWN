@@ -3,7 +3,7 @@
 ```
  Browser(s)  ─── HTTP/REST ───┐                          ┌── UDP 8889  commands / replies ──┐
   web/ UI    ─── WS /ws  ─────┤      pawn_gcs (Python)    ├── UDP 8890  state 10 Hz  ◄──────┤  DJI Tello
-             ─── WS /ws/video ┤                          ├── UDP 11111 H.264 video ◄───────┘  (or sim/)
+             ─── WS /ws/video ┤                          ├── UDP 11111 H.264 video ◄───────┘
  Scripts / SLAM / ROS ────────┘                          └── UDP relay → SLAM node (optional)
 ```
 
@@ -67,4 +67,4 @@ gcs.bus.publish("my_topic", {...})                       # reaches every browser
 
 ## Threads
 
-Event loop (asyncio): UDP I/O, rc loops, API. Separate threads: H.264 decode (per drone), video file writer, simulator video encoder. Cross-thread communication only through `FrameStore` and `bus.publish` (thread-safe).
+Event loop (asyncio): UDP I/O, rc loops, API. Separate threads: H.264 decode (per drone), video file writer. Cross-thread communication only through `FrameStore` and `bus.publish` (thread-safe).

@@ -57,7 +57,7 @@ Sub-teams must publish and subscribe **strictly** to these topics so the Web GCS
   * Created by raycasting `Detection2D` pixels against the 3D SLAM map. Deduplicated so the same crack or human isn't spawned 100 times.
 
 ### D. Autopilot Outputs & Services (`pawn_autopilot` $\rightarrow$ `pawn_gcs_bridge` & Web GCS)
-* `/drone_<id>/autopilot/cmd_vel` (`geometry_msgs/msg/Twist`) — Velocity commands forwarded by `pawn_gcs_bridge` to the drone/simulator.
+* `/drone_<id>/autopilot/cmd_vel` (`geometry_msgs/msg/Twist`) — Velocity commands forwarded by `pawn_gcs_bridge` to the drone.
 * `/drone_<id>/autopilot/command` (`std_msgs/msg/String`) — Discrete flight commands (`takeoff`, `land`, `hover`) forwarded by `pawn_gcs_bridge`.
 * `/drone_<id>/autopilot/state` (`std_msgs/msg/String`) — Active autopilot FSM state displayed in the `pawn_gcs` `Autonomy` tab.
 * `/drone_<id>/autopilot/planned_path` (`nav_msgs/msg/Path`) — Planned spline rendered in the `pawn_gcs` 2D `Map` tab.

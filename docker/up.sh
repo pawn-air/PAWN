@@ -3,10 +3,8 @@ set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-compose_files=(-f compose.yaml)
-camera_mode=bridge
-explicit_camera_mode=false
-tello=false
+compose_files=(-f compose.yaml -f compose.tello.yaml)
+bridge=false
 build_only=false
 offline=false
 
@@ -14,24 +12,23 @@ while (( $# )); do
     case "$1" in
         -h|--help)
             cat <<'HELP'
-Usage: docker/up.sh [--sim|--bridge] [--gpu] [--autopilot]
-       docker/up.sh --tello [--bridge [--gpu] [--autopilot]]
+Usage: docker/up.sh [--bridge [--gpu] [--autopilot]]
 
-Start GCS simulator, Bridge, SLAM (pawn_slam), and Vision (default).
---sim, --bridge use the GCS bridge as the camera source (default). SLAM takes
+Starts the GCS for a real Tello at localhost:8081 (Linux host network).
+--bridge also starts the Bridge, SLAM (pawn_slam) and Vision. SLAM takes
 the calibration of the GCS drone from pawn_ws/src/pawn_slam/config.
---autopilot also starts pawn_autopilot.
---gpu runs Vision on NVIDIA. Requires the NVIDIA Container Toolkit.
---tello starts live GCS at localhost:8081. Add --bridge for live ROS processing.
+--autopilot also starts pawn_autopilot (with --bridge).
+--gpu runs Vision on NVIDIA (with --bridge). Requires the NVIDIA Container Toolkit.
+--tello is accepted and changes nothing (the real Tello is always used).
 --build-only builds the selected images without starting containers.
 --offline starts from local images without a build or pull.
 HELP
             exit 0
             ;;
-        --sim|--bridge) camera_mode=bridge; explicit_camera_mode=true ;;
+        --bridge) bridge=true ;;
         --autopilot) compose_files+=(-f compose.autopilot.yaml) ;;
         --gpu) compose_files+=(-f compose.nvidia.yaml) ;;
-        --tello) tello=true ;;
+        --tello) ;;
         --build-only) build_only=true ;;
         --offline) offline=true ;;
         --) shift; break ;;
@@ -52,25 +49,15 @@ if "$build_only" && "$offline"; then
 fi
 
 services=()
-if "$tello"; then
-    if "$explicit_camera_mode" && [[ "$camera_mode" == bridge ]]; then
-        export PAWN_ROS_DOMAIN_ID="${PAWN_ROS_DOMAIN_ID:-42}"
-    else
-        if (( ${#compose_files[@]} > 2 )) || "$explicit_camera_mode"; then
-            printf '%s\n' 'Use --tello --bridge for live ROS services.' >&2
-            exit 2
-        fi
-        camera_mode=tello_gcs
-        services=(gcs)
+if "$bridge"; then
+    export PAWN_ROS_DOMAIN_ID="${PAWN_ROS_DOMAIN_ID:-42}"
+    compose_files+=(-f compose.bridge.yaml -f compose.tello-bridge.yaml)
+else
+    if (( ${#compose_files[@]} > 4 )); then
+        printf '%s\n' 'Use --bridge for the ROS services (--gpu, --autopilot).' >&2
+        exit 2
     fi
-    compose_files+=(-f compose.tello.yaml)
-fi
-
-if [[ "$camera_mode" == bridge ]]; then
-    compose_files+=(-f compose.bridge.yaml)
-    if "$tello"; then
-        compose_files+=(-f compose.tello-bridge.yaml)
-    fi
+    services=(gcs)
 fi
 
 cd -- "$repo_root"

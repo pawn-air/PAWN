@@ -57,16 +57,13 @@ class TestGcsHttpClient(unittest.TestCase):
             recorded_requests,
         )
 
-    def test_resolve_drone_id_sim_and_real(self):
-        sim_status = {"sim": True, "drones": [{"id": "sim1"}, {"id": "sim2"}]}
-        self.assertEqual(resolve_drone_id(sim_status, 1), "sim1")
-        self.assertEqual(resolve_drone_id(sim_status, 2), "sim2")
-        self.assertIsNone(resolve_drone_id(sim_status, 3))
+    def test_resolve_drone_id(self):
+        status = {"drones": [{"id": "x"}, {"id": "tello1"}, {"id": "tello2"}]}
+        self.assertEqual(resolve_drone_id(status, 1), "tello1")
+        self.assertEqual(resolve_drone_id(status, 2), "tello2")
+        self.assertIsNone(resolve_drone_id(status, 4))
 
-        real_status = {"sim": False, "drones": [{"id": "tello1"}]}
-        self.assertEqual(resolve_drone_id(real_status, 1), "tello1")
-
-        custom_status = {"sim": False, "drones": [{"id": "alpha"}, {"id": "bravo"}]}
+        custom_status = {"drones": [{"id": "alpha"}, {"id": "bravo"}]}
         self.assertEqual(resolve_drone_id(custom_status, 2), "bravo")
 
     def test_post_vision_hud_and_ros_state(self):
@@ -89,22 +86,22 @@ class TestGcsHttpClient(unittest.TestCase):
         }
 
         with patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            hud_resp = client.post_vision_hud("sim1", jpeg)
-            state_resp = client.post_ros_state("sim1", state_patch)
+            hud_resp = client.post_vision_hud("tello1", jpeg)
+            state_resp = client.post_ros_state("tello1", state_patch)
 
         self.assertEqual(hud_resp, {"ok": True, "seq": 1, "bytes": len(jpeg)})
         self.assertEqual(state_resp["autopilot_state"], "EXPLORE")
 
         self.assertEqual(recorded_requests[0][0], "POST")
         self.assertEqual(
-            recorded_requests[0][1], "http://127.0.0.1:8080/api/drones/sim1/vision/hud"
+            recorded_requests[0][1], "http://127.0.0.1:8080/api/drones/tello1/vision/hud"
         )
         self.assertEqual(recorded_requests[0][2].get("content-type"), "image/jpeg")
         self.assertEqual(recorded_requests[0][3], jpeg)
 
         self.assertEqual(recorded_requests[1][0], "POST")
         self.assertEqual(
-            recorded_requests[1][1], "http://127.0.0.1:8080/api/drones/sim1/ros/state"
+            recorded_requests[1][1], "http://127.0.0.1:8080/api/drones/tello1/ros/state"
         )
         self.assertEqual(recorded_requests[1][2].get("content-type"), "application/json")
         self.assertEqual(json.loads(recorded_requests[1][3].decode("utf-8")), state_patch)

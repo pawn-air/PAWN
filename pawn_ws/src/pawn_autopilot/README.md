@@ -24,5 +24,5 @@ python3 -m unittest discover -s test -v
 ```bash
 PAWN_AUTOPILOT_SOURCE=./pawn_ws/src/pawn_autopilot \
 PAWN_AUTOPILOT_LAUNCH=autopilot.launch.py \
-./docker/up.sh --autopilot ...
+./docker/up.sh --bridge --autopilot ...
 ```

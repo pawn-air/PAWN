@@ -202,7 +202,7 @@ def test_back_in_a_known_map_removes_the_drift(away):
 
 
 def test_a_track_that_stops_following_is_dropped():
-    """SLAM freezes but reports OK (seen in the GCS simulator): the telemetry takes over, then the map is used again."""
+    """SLAM freezes but reports OK: the telemetry takes over, then the map is used again."""
     from pawn_slam.fusion.metric import MetricFusion
     wp = [(0, 0, 0, 1, 0), (5, 0, 0, 1, 0), (4, 2.4, 0, 1, 0), (4, 0, 0, 1, 0), (4, 2.4, 0, 1, 0), (4, 0, 0, 1, 0)]
     traj, fast = (waypoint_trajectory(wp, fps) for fps in (15.0, 30.0))

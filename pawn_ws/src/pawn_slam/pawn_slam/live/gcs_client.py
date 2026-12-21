@@ -25,13 +25,11 @@ _VIDEO_HEADER = struct.Struct("<Id")
 
 
 def pick_drone(status: dict, drone_id: int) -> str | None:
-    """The GCS id of drone number ``drone_id`` from the GCS's ``/api/status``: tello<n> (sim<n> when the GCS runs its
-    simulator) if it exists, else the n-th drone of the list, else None."""
+    """The GCS id of drone number ``drone_id`` from the GCS's ``/api/status``: tello<n> if it exists, else the n-th
+    drone of the list, else None."""
     ids = [str(d["id"]) for d in status.get("drones") or [] if isinstance(d, dict) and d.get("id")]
-    order = ("sim", "tello") if status.get("sim") else ("tello", "sim")
-    for prefix in order:
-        if f"{prefix}{drone_id}" in ids:
-            return f"{prefix}{drone_id}"
+    if f"tello{drone_id}" in ids:
+        return f"tello{drone_id}"
     return ids[drone_id - 1] if 0 < drone_id <= len(ids) else None
 
 
