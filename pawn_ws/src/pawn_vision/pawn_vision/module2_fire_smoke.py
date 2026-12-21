@@ -77,10 +77,12 @@ class FireSmokeSARDetector:
     @staticmethod
     def _verify_fire_hsv(frame_bgr: np.ndarray, bbox: List[float]) -> float:
         """
-        Tespit edilen kutunun içindeki piksellerin gerçekten alev/ateş rengi ve
-        parlaklığında (HSV uzayında Kırmızı-Turuncu-Sarı + Yüksek Parlaklık) olup
-        olmadığını kontrol eder.
-        Döndürdüğü değer: Alev pikseli oranı (0.0 - 1.0)
+        İç mekan alevlerinin fiziksel parlaklık ve renk imzasını doğrular:
+          1. Klasik doygun turuncu-kırmızı-sarı alevler (HSV sıcak spektrum).
+          2. İç mekan kamerasında sensörü doyuran parlak akkor çekirdekli alevler
+             (çakmak, mum, gaz ocağı, elektrik arkı, koltuk tutuşması: merkezde V >= 232
+             beyaz-sarı parlak çekirdek + çevresinde R > B + 18 sıcak hale veya mavi gaz tabanı).
+        Düz beyaz pencere, monitör veya mat sarı duvarları elerken gerçek iç mekan alevlerini kaçırmaz.
         """
         h_img, w_img = frame_bgr.shape[:2]
         x1 = max(0, int(bbox[0]))
@@ -93,18 +95,33 @@ class FireSmokeSARDetector:
             return 0.0
 
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-        lower_warm = np.array([4, 95, 175], dtype=np.uint8)
-        upper_warm = np.array([36, 255, 255], dtype=np.uint8)
-        mask_warm = cv2.inRange(hsv, lower_warm, upper_warm)
+        total_pixels = float(max(1, crop.shape[0] * crop.shape[1]))
 
-        mask_flame_edge = cv2.inRange(
-            hsv, np.array([0, 105, 135], dtype=np.uint8), np.array([19, 255, 255], dtype=np.uint8)
+        # 1) Doygun sıcak alev pikselleri (Kırmızı-Turuncu-Sarı)
+        mask_warm1 = cv2.inRange(
+            hsv, np.array([0, 75, 145], dtype=np.uint8), np.array([38, 255, 255], dtype=np.uint8)
         )
-        total_pixels = max(1, crop.shape[0] * crop.shape[1])
-        warm_ratio = float(np.count_nonzero(mask_warm)) / total_pixels
-        edge_ratio = float(np.count_nonzero(mask_flame_edge)) / total_pixels
-        if edge_ratio < 0.025:
-            return 0.0
+        mask_warm2 = cv2.inRange(
+            hsv, np.array([166, 75, 145], dtype=np.uint8), np.array([180, 255, 255], dtype=np.uint8)
+        )
+        warm_ratio = float(np.count_nonzero(mask_warm1) + np.count_nonzero(mask_warm2)) / total_pixels
+
+        # 2) Sensörü doyuran parlak akkor alev çekirdeği + sıcak hale / mavi gaz alevi tabanı
+        b_ch, g_ch, r_ch = cv2.split(crop)
+        bright_core = (hsv[:, :, 2] >= 232) & (r_ch >= 225) & (g_ch >= 195)
+        core_ratio = float(np.count_nonzero(bright_core)) / total_pixels
+
+        r_int = r_ch.astype(np.int16)
+        b_int = b_ch.astype(np.int16)
+        warm_halo = (r_ch >= 165) & ((r_int - b_int) >= 20) & (hsv[:, :, 2] >= 150)
+        blue_gas_base = cv2.inRange(
+            hsv, np.array([96, 75, 155], dtype=np.uint8), np.array([136, 255, 255], dtype=np.uint8)
+        ) > 0
+        corona_ratio = float(np.count_nonzero(warm_halo | blue_gas_base)) / total_pixels
+
+        if core_ratio >= 0.035 and corona_ratio >= 0.045:
+            return max(warm_ratio, min(1.0, core_ratio + corona_ratio * 0.65))
+
         return warm_ratio
 
     @staticmethod
@@ -217,7 +234,7 @@ class FireSmokeSARDetector:
         self,
         image_path: str,
         output_dir: str = "outputs",
-        conf_threshold: float = 0.38,
+        conf_threshold: float = 0.36,
         frame_bgr: np.ndarray | None = None,
         save_output: bool = True,
         is_video_stream: bool = False,
@@ -244,16 +261,16 @@ class FireSmokeSARDetector:
                 cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (320, 180)
             )
 
-        pred_kwargs: Dict[str, Any] = {
+        pred_kw: Dict[str, Any] = {
             "source": frame,
             "conf": conf_threshold,
-            "iou": 0.35,
+            "iou": 0.40,
             "device": self.device,
             "verbose": False,
         }
         if imgsz is not None and imgsz > 0:
-            pred_kwargs["imgsz"] = int(imgsz)
-        results = self.model.predict(**pred_kwargs)[0]
+            pred_kw["imgsz"] = imgsz
+        results = self.model.predict(**pred_kw)[0]
 
         if results.boxes is not None and len(results.boxes) > 0:
             boxes_xyxy = results.boxes.xyxy.cpu().numpy()
@@ -272,7 +289,7 @@ class FireSmokeSARDetector:
 
                 if "fire" in cls_name:
                     hsv_ratio = self._verify_fire_hsv(frame, bbox)
-                    if hsv_ratio >= 0.12:
+                    if hsv_ratio >= 0.08:
                         verified_fires.append((bbox, conf, cls_name, hsv_ratio))
                 else:
                     smoke_candidates.append((bbox, conf, cls_name))

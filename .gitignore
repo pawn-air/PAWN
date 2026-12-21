@@ -48,3 +48,6 @@ venv/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Vision test outputs
+pawn_ws/src/pawn_vision/pawn_vision/outputs/

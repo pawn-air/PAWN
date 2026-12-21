@@ -48,12 +48,12 @@ RUN source /opt/ros/jazzy/setup.bash \
 WORKDIR /opt/pawn-vision
 
 # Include verified weights so inference can start while connected to Tello Wi-Fi.
-ADD --checksum=sha256:cce8b30758621622a03119677709d172f2ec1a2f0452279bda37732fcffb00af https://github.com/pawn-air/PAWN/releases/download/v1.0-weights/crack_seg_yolo.pt weights/crack_seg_yolo.pt
-ADD --checksum=sha256:ac0a10257b2bc1f20c9d957f8adeeb61dd6140322fc19d0b4a116cb491776d16 https://github.com/pawn-air/PAWN/releases/download/v1.0-weights/fire_smoke_yolo.pt weights/fire_smoke_yolo.pt
-ADD --checksum=sha256:6a5079094fd45165ea03de2561b91bd944b27d108a94df125f793486e9331419 https://github.com/pawn-air/PAWN/releases/download/v1.0-weights/hazard_signs_yolo11n.pt weights/hazard_signs_yolo11n.pt
-ADD --checksum=sha256:18bf797fb24d38a9b26a4e6b3fb9ad3182fb2b4b56a6677fb41575a760a1d2a4 https://github.com/pawn-air/PAWN/releases/download/v1.0-weights/heavy_structural_yolo11n.pt weights/heavy_structural_yolo11n.pt
-ADD --checksum=sha256:869e83fcdffdc7371fa4e34cd8e51c838cc729571d1635e5141e3075e9319dc0 https://github.com/pawn-air/PAWN/releases/download/v1.0-weights/yolo11n-pose.pt weights/yolo11n-pose.pt
-ADD --checksum=sha256:0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1 https://github.com/pawn-air/PAWN/releases/download/v1.0-weights/yolo11n.pt weights/yolo11n.pt
+ADD --checksum=sha256:ea59703f3a479318f01ab7c1f61f020ce68b0f38219a7a3ad2d56d641b19f7a1 https://github.com/pawn-air/PAWN/releases/download/v3.1-weights/crack_seg_yolo.pt weights/crack_seg_yolo.pt
+ADD --checksum=sha256:087f3461f5dd4d415edbea3ee2cad30f4013ceadc8be9a90e21008d891607dc8 https://github.com/pawn-air/PAWN/releases/download/v3.1-weights/fire_smoke_yolo.pt weights/fire_smoke_yolo.pt
+ADD --checksum=sha256:2d61ed80f5aa7b07772d26ba0ee4c3a642433286ef3e5faf0e09f166ca358191 https://github.com/pawn-air/PAWN/releases/download/v3.1-weights/hazard_signs_yolo11n.pt weights/hazard_signs_yolo11n.pt
+ADD --checksum=sha256:a7377adb8d4c2f718ca34889d1e0a842b35b608a85b2bde303729f77e97931f0 https://github.com/pawn-air/PAWN/releases/download/v3.1-weights/heavy_structural_yolo11n.pt weights/heavy_structural_yolo11n.pt
+ADD --checksum=sha256:85a76fe86dd8afe384648546b56a7a78580c7cb7b404fc595f97969322d502d5 https://github.com/pawn-air/PAWN/releases/download/v3.1-weights/yolo11s.pt weights/yolo11s.pt
+ADD --checksum=sha256:1060bda4a27012060eca246f9b2adeea22eabb045a1e58f8d229be29b7ebc2ba https://github.com/pawn-air/PAWN/releases/download/v3.1-weights/yolo11s-pose.pt weights/yolo11s-pose.pt
 
 COPY --chmod=0755 ros-core/entrypoint.sh /usr/local/bin/pawn-ros-entrypoint
 ENTRYPOINT ["/usr/local/bin/pawn-ros-entrypoint"]
