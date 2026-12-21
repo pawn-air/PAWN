@@ -227,6 +227,11 @@ class Recorder:
                 meta["video"] = vw.summary()
             p.write_text(json.dumps(meta, indent=2), "utf-8")
 
+    def on_takeoff(self) -> None:
+        """A takeoff command is about to be sent: start the video (setting recording.video_on_takeoff)."""
+        if self.settings.get("recording.video_on_takeoff", True) and not self._vw:
+            self.start_video()
+
     def flush(self, timeout: float = 30) -> None:
         """Wait for pending video files to be finalised (called on shutdown)."""
         for t in self._finishers:

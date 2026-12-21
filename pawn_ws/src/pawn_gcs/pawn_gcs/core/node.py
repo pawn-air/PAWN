@@ -174,6 +174,8 @@ class DroneNode:
             self.bus.publish("command", {"drone": self.id, "cmd": "emergency", "ok": True, "resp": "(sent, no reply awaited)",
                                          "dt": 0.0, "t": time.time()})
             return CommandResult(text, True, "sent", 0.0)
+        if head == "takeoff" and self.recorder:
+            self.recorder.on_takeoff()  # before sending, so the video has the lift-off
         if head == "land" and self.link.busy:
             # land must not wait behind a running move
             self.link.send_raw("land")

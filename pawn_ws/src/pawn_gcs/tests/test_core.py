@@ -67,3 +67,39 @@ def test_binary_packets_are_never_taken_as_a_reply():
     link._on_reply(b"ok", None)
     assert link._replies.get_nowait() == "ok" and link._replies.empty()
     assert got == ["binary packet, 11 bytes"]
+
+
+def test_takeoff_command_starts_the_video(tmp_path: Path, monkeypatch):
+    """Every takeoff starts video.mp4 before the command goes out; off with recording.video_on_takeoff."""
+    import asyncio
+
+    from pawn_gcs.core.bus import EventBus
+    from pawn_gcs.core.node import DroneNode
+    from pawn_gcs.core.recorder import Recorder
+    from pawn_gcs.core.tello import CommandResult
+
+    def make(name):
+        s = Settings(tmp_path / f"{name}.json")
+        node = DroneNode(DroneConfig(), EventBus(), s)
+        node.recorder = Recorder(node, tmp_path / name, s)
+        seen = []
+
+        async def command(text, *a, **k):
+            seen.append((text, node.recorder.status()["video"]))
+            return CommandResult(text, True, "ok", 0.0)
+        monkeypatch.setattr(type(node.link), "is_open", property(lambda self: True))
+        node.link.command = command
+        return node, s, seen
+
+    node, _, seen = make("on")
+    for text in ("speed 30", "takeoff", "land", "takeoff"):
+        asyncio.run(node.cmd(text))
+    assert seen == [("speed 30", False), ("takeoff", True), ("land", True), ("takeoff", True)]
+    assert node.recorder.session is not None                 # the video went into the open session
+    node.recorder.stop_log()
+    node.recorder.flush()
+
+    node, s, seen = make("off")
+    s.update({"recording": {"video_on_takeoff": False}})
+    asyncio.run(node.cmd("takeoff"))
+    assert seen == [("takeoff", False)]
