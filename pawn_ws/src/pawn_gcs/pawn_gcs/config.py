@@ -65,6 +65,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "recording": {
         "log_on_connect": True,        # telemetry/event log runs while connected
         "video_on_takeoff": True,      # every takeoff command starts the video recording (if not already running)
+        "session_per_takeoff": True,   # every takeoff from the ground starts a new recording folder
+        "stop_on_landing": True,       # after a takeoff, the recording stops once the motors stop (land, emergency)
         "video_crf": 18,               # H.264 quality of video.mp4 (lower = better, bigger; 18 keeps detail for SLAM)
     },
 }

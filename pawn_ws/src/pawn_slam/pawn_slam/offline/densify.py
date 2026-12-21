@@ -11,7 +11,8 @@ the images around it and keeps what several depth maps agree on.
 or height): the telemetry fusion is skipped and the tracker's poses are used as they are, 1 map unit = M metres. Only
 the map with the most poses is used, its x axis is the camera's view at the start of that map, z up from the camera.
 ORB-SLAM3 starts a map with the median distance to the scene as 1 unit, so M is about how far the camera was from what
-it saw at the start (2 in a room). Distances are only as right as that guess. Offline only: about half a second per depth map. Writes ``dense.ply`` (x, y, z in the run's world, metres, with the image's colours), ``dense.png`` (views
+it saw at the start (2 in a room). Distances are only as right as that guess. Offline only: about half a second per depth map. Writes ``dense.ply`` (x, y, z in the run's world, metres, with the image's colours), ``path.tum`` (the
+camera's path, for view_cloud.py), ``dense.png`` (views
 from above and from the side) and ``depth.jpg`` (some images with their depth)."""
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ import numpy as np
 
 from ..common.align import Sim3
 from ..common.camera_model import PinholeCamera
+from ..common.trajectory_io import write_tum
 from ..common.transforms import Pose
 from ..mapping.cloud import crowded, voxel_downsample, write_ply
 from ..mapping.dense import DepthMap, Undistorter, View, consistent, plane_sweep, points
@@ -113,6 +115,7 @@ def run(a: argparse.Namespace) -> DenseSummary:
         if len(poses) < 3:
             raise ValueError(f"{label}: no metric SLAM poses (carried by hand? try --fixed-scale 2)")
     t = np.array(list(poses))
+    write_tum(a.output / "path.tum", t, list(poses.values()), f"{label}: camera path, T_world_cam (view_cloud.py)")
     p, R = np.array([T.t for T in poses.values()]), np.array([T.R for T in poses.values()])
     ix = choose(t, p, R, IMAGE_STEP)
     wanted = {round(float(x), 5): k for k, x in enumerate(t[ix])}

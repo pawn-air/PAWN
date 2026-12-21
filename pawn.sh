@@ -55,7 +55,7 @@ case "${1:-}" in
     [[ "${1:-}" =~ ^[0-9]+$ ]] && { FLIGHT="$1"; shift; } ;;
   cloud)
     MODE=cloud; shift
-    [[ -n "${1:-}" && ! "${1}" =~ ^[0-9]+$ ]] && { SESSION="$1"; shift; }
+    [[ -n "${1:-}" && ! "${1}" =~ ^[0-9]+$ ]] && { SESSION="${1%/}"; shift; }
     [[ "${1:-}" =~ ^[0-9]+$ ]] && { FLIGHT="$1"; shift; }
     [ $# -eq 0 ] || die "usage: ./pawn.sh cloud [session] [flight]" ;;
   ""|*:=*) ;;
@@ -105,6 +105,7 @@ fi
 if [ "$MODE" = cloud ]; then
   RERUN="${PAWN_RERUN:-$HOME/.venvs/pawn-viz/bin/rerun}"
   [ -x "$RERUN" ] || die "Rerun not found at $RERUN (set PAWN_RERUN)"
+  VIZ_PY="${PAWN_VIZ_PYTHON:-$(dirname "$RERUN")/python}"   # the Python with the rerun-sdk
   NAME="$(basename "$SESSION")"
   python3 - "$SESSION/video.mp4" <<'EOF' || die "$NAME: video.mp4 cannot be read yet. Still recording? Stop REC in the GCS first."
 import sys, cv2
@@ -112,19 +113,18 @@ c = cv2.VideoCapture(sys.argv[1])
 sys.exit(0 if c.isOpened() and c.get(cv2.CAP_PROP_FRAME_COUNT) > 0 else 1)
 EOF
   FLIGHTS="$(python3 -c 'import sys; from pawn_slam.offline.session import Session; print(len(Session(sys.argv[1]).flights()))' "$SESSION")"
-  DENSE_ARGS=()
   if [ -n "$FLIGHT" ]; then
     [ "$FLIGHT" -ge 1 ] && [ "$FLIGHT" -le "$FLIGHTS" ] || die "$NAME has $FLIGHTS flight(s), not $FLIGHT"
     DENSE_ARGS=(--flight "$FLIGHT"); OUT="$HOME/pawn_clouds/${NAME}_flight$FLIGHT"
   elif [ "$FLIGHTS" -gt 0 ]; then
     DENSE_ARGS=(--flight "$FLIGHTS"); OUT="$HOME/pawn_clouds/${NAME}_flight$FLIGHTS"
-    say "$NAME: $FLIGHTS flight(s), taking the last one (./pawn.sh cloud $NAME <n> for another)"
+    [ "$FLIGHTS" -gt 1 ] && say "$NAME: $FLIGHTS flights, taking the last one (./pawn.sh cloud $NAME <n> for another)"
   else
     SCALE="${PAWN_FIXED_SCALE:-2}"
     DENSE_ARGS=(--fixed-scale "$SCALE"); OUT="$HOME/pawn_clouds/${NAME}_hand"
     say "$NAME: no flight in it (carried by hand?): fixed scale, 1 SLAM unit = $SCALE m"
   fi
-  if [ "$REDO" = 1 ] || [ ! -f "$OUT/dense.ply" ] || [ "$SESSION/video.mp4" -nt "$OUT/dense.ply" ]; then
+  if [ "$REDO" = 1 ] || [ ! -f "$OUT/dense.ply" ] || [ ! -f "$OUT/path.tum" ] || [ "$SESSION/video.mp4" -nt "$OUT/dense.ply" ]; then
     say "densify -> $OUT  (a minute or two)"
     python3 -m pawn_slam.offline.densify "$SESSION" -o "$OUT" "${DENSE_ARGS[@]}" || die "densify failed"
   else
@@ -133,8 +133,9 @@ EOF
   POINTS="$(grep -a -m1 '^element vertex' "$OUT/dense.ply" | awk '{print $3}')"
   [ "${POINTS:-0}" -gt 0 ] || die "$NAME: the cloud is empty: the camera hardly moved sideways or forward (turning on the spot gives no depth). See $OUT/dense.png"
   PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-  say "opening Rerun: $OUT/dense.ply  (close the window to finish)"
-  exec "$RERUN" --port "$PORT" "$OUT/dense.ply"
+  "$VIZ_PY" -m pawn_slam.offline.view_cloud "$OUT" || die "could not write $OUT/cloud.rrd"
+  say "opening Rerun: $OUT/cloud.rrd  (red: camera path, green: start; close the window to finish)"
+  exec "$RERUN" --port "$PORT" "$OUT/cloud.rrd"
 fi
 
 # --- cleanup on exit -------------------------------------------------------

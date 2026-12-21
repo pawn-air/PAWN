@@ -21,6 +21,9 @@ def test_merge_then_densify(tmp_path):
     assert densify.main([sources[0], "-o", str(tmp_path / "dense"), "--track", str(tmp_path / "run1" / "track"),
                          "--spacing", "0.8", "--scale", "0.25", "--min-views", "1", "--voxel", "0.05"]) == 0
     xyz, rgb = read_ply(tmp_path / "dense" / "dense.ply")
+    from pawn_slam.offline.view_cloud import load
+    _, _, path = load(tmp_path / "dense")                                    # the camera path for Rerun
+    assert len(path) > 20 and np.ptp(path[:, 0]) > 2.0                       # forward and back over ~3 m
     lo, hi = np.array([-1.5, -3.0, 0.0]), np.array([6.0, 3.0, 3.0])         # the room
     assert len(xyz) > 500 and rgb is not None
     assert np.median(np.abs(xyz[:, None, :] - [lo, hi]).min(axis=(1, 2))) < 0.15

@@ -69,9 +69,13 @@ def test_binary_packets_are_never_taken_as_a_reply():
     assert got == ["binary packet, 11 bytes"]
 
 
-def test_takeoff_command_starts_the_video(tmp_path: Path, monkeypatch):
-    """Every takeoff starts video.mp4 before the command goes out; off with recording.video_on_takeoff."""
+def test_each_flight_gets_its_own_recording_with_video(tmp_path: Path, monkeypatch):
+    """A takeoff from the ground closes the open recording and starts a new one (YYYYMMDD-HHMMSS_<drone>) with
+    video before the command goes out; a takeoff in the air splits nothing; once the motors stop after landing
+    (land or emergency) the recording is closed. All three are settings."""
     import asyncio
+    import re
+    import time
 
     from pawn_gcs.core.bus import EventBus
     from pawn_gcs.core.node import DroneNode
@@ -85,21 +89,69 @@ def test_takeoff_command_starts_the_video(tmp_path: Path, monkeypatch):
         seen = []
 
         async def command(text, *a, **k):
-            seen.append((text, node.recorder.status()["video"]))
+            r = node.recorder
+            seen.append((text, r.session.name if r.session else None, r.status()["video"]))
             return CommandResult(text, True, "ok", 0.0)
         monkeypatch.setattr(type(node.link), "is_open", property(lambda self: True))
         node.link.command = command
+        monkeypatch.setattr(node.link, "send_raw", lambda text: None)
         return node, s, seen
 
-    node, _, seen = make("on")
-    for text in ("speed 30", "takeoff", "land", "takeoff"):
-        asyncio.run(node.cmd(text))
-    assert seen == [("speed 30", False), ("takeoff", True), ("land", True), ("takeoff", True)]
-    assert node.recorder.session is not None                 # the video went into the open session
-    node.recorder.stop_log()
-    node.recorder.flush()
+    def motors(node, on):                      # state packets: the drone's motor timer counting, or standing still
+        node.link.last_state_t = time.monotonic()
+        if on:
+            node._on_state({"time": 4.0}, "time:4;")
+            node._on_state({"time": 5.0}, "time:5;")
+        else:
+            node._on_state({"time": 5.0}, "time:5;")
+            node._motor_time_t -= 10.0         # unchanged for 10 s: motors off
+            node._on_state({"time": 5.0}, "time:5;")
 
-    node, s, seen = make("off")
-    s.update({"recording": {"video_on_takeoff": False}})
-    asyncio.run(node.cmd("takeoff"))
-    assert seen == [("takeoff", False)]
+    async def flights():
+        node, _, seen = make("on")
+        node.bus.bind_loop(asyncio.get_running_loop())
+        node.recorder.start_log()                  # as on connect
+        connect = node.recorder.session.name
+        motors(node, False)
+        await node.cmd("takeoff")
+        first = node.recorder.session.name
+        motors(node, True)
+        await node.cmd("takeoff")                  # in the air: same recording
+        await node.cmd("land")
+        motors(node, True)                         # still coming down: still recording
+        assert node.recorder.session.name == first
+        motors(node, False)                        # landed
+        assert node.recorder.session is None and not node.recorder.status()["video"]
+        motors(node, False)
+        await node.cmd("takeoff")
+        second = node.recorder.session.name
+        motors(node, True)
+        await node.cmd("emergency")
+        motors(node, False)
+        assert node.recorder.session is None
+        node.recorder.flush()
+        assert [x[:2] for x in seen] == [("takeoff", first), ("takeoff", first), ("land", first), ("takeoff", second)]
+        assert all(x[2] for x in seen)
+        return tmp_path / "on", connect, first, second
+
+    root, connect, first, second = asyncio.run(flights())
+    assert len({connect, first, second}) == 3
+    assert all(re.fullmatch(r"\d{8}-\d{6}_tello1(_\d+)?", n) for n in (connect, first, second))
+    assert sorted(p.name for p in root.iterdir()) == sorted([connect, first, second])
+    meta = lambda n: json.loads((root / n / "meta.json").read_text("utf-8"))
+    assert "video" in meta(first) and "video" in meta(second) and "video" not in meta(connect)
+    assert "duration_s" in meta(first) and "duration_s" in meta(second)          # closed properly
+    assert "Landed: recording stopped" in (root / first / "events.jsonl").read_text("utf-8")
+
+    async def settings_off():
+        node, s, seen = make("off")
+        node.bus.bind_loop(asyncio.get_running_loop())
+        s.update({"recording": {"video_on_takeoff": False, "session_per_takeoff": False, "stop_on_landing": False}})
+        node.recorder.start_log()
+        motors(node, False)
+        await node.cmd("takeoff")
+        motors(node, True)
+        motors(node, False)
+        assert seen == [("takeoff", node.recorder.session.name, False)]   # same recording, no video, still open
+        node.recorder.stop_log()
+    asyncio.run(settings_off())

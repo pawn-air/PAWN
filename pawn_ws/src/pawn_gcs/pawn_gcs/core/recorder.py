@@ -133,6 +133,8 @@ class Recorder:
         self._lock = threading.Lock()
         self._finishers: list[threading.Thread] = []
         self._was_connected = False
+        self._stop_on_landing = False   # set by a takeoff: this recording ends when the motors stop
+        self._motors_seen = False       # the motors ran since that takeoff
         b = node.bus
         b.subscribe("telemetry", self._on_telem)
         for topic in ("event", "command", "tello"):
@@ -155,7 +157,10 @@ class Recorder:
         with self._lock:
             if self.session:
                 return self.session.name
-            name = datetime.now().strftime("%Y%m%d-%H%M%S") + f"_{self.node.id}"
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            name, n = f"{stamp}_{self.node.id}", 2
+            while (self.root / name).exists():            # never write into an earlier recording
+                name, n = f"{stamp}_{self.node.id}_{n}", n + 1
             self.session = self.root / name
             (self.session / "snapshots").mkdir(parents=True, exist_ok=True)
             self._csv_f = open(self.session / "telemetry.csv", "w", newline="", encoding="utf-8")
@@ -228,9 +233,29 @@ class Recorder:
             p.write_text(json.dumps(meta, indent=2), "utf-8")
 
     def on_takeoff(self) -> None:
-        """A takeoff command is about to be sent: start the video (setting recording.video_on_takeoff)."""
+        """A takeoff command is about to be sent. From the ground each takeoff gets a recording folder of its own
+        (recording.session_per_takeoff): the open one is closed, a new one started. Then the video starts
+        (recording.video_on_takeoff). In the air, or with the motor state unknown, the recording is not split."""
+        if self.settings.get("recording.session_per_takeoff", True) and not self.node.motors_running:
+            if self.session:
+                self.stop_log()
+            self.start_log()
         if self.settings.get("recording.video_on_takeoff", True) and not self._vw:
             self.start_video()
+        if self.settings.get("recording.stop_on_landing", True) and self.session:
+            self._stop_on_landing, self._motors_seen = True, False
+
+    def _check_landing(self) -> None:
+        """After a takeoff: once the motors ran and stopped again (land, emergency, or the drone landing by itself),
+        the recording is closed, video included. A takeoff that never started the motors leaves it open."""
+        if not self._stop_on_landing:
+            return
+        if self.node.motors_running:
+            self._motors_seen = True
+        elif self._motors_seen:
+            self._stop_on_landing = False
+            self.node.bus.event("Landed: recording stopped", "info", self.node.id, src="recorder")
+            self.stop_log()
 
     def flush(self, timeout: float = 30) -> None:
         """Wait for pending video files to be finalised (called on shutdown)."""
@@ -264,7 +289,10 @@ class Recorder:
             self.stop_log()
 
     def _on_telem(self, topic: str, d: dict) -> None:
-        if d.get("drone") != self.node.id or not self._csv:
+        if d.get("drone") != self.node.id:
+            return
+        self._check_landing()
+        if not self._csv:
             return
         st = d["state"]
         row = [f"{d['t']:.3f}", *(st.get(k, "") for k in STATE_FIELDS), *d["rc"], d["raw"]]
