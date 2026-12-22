@@ -1,0 +1,1216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PAWN (PİYON) — CS491 Mid-Term Presentation</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+    :root {
+      --paper: #FAFAF8;
+      --white: #FFFFFF;
+      --stone: #F2F1ED;
+      --border: #E0DDD5;
+      --ink: #18181B;
+      --muted: #52525B;
+      --subtle: #71717A;
+      --accent: #D9480F;
+      --accent-soft: #FFF1EB;
+      --sage: #1E6B4B;
+      --sage-soft: #EBF6F0;
+      --ochre: #B45309;
+      --ochre-soft: #FEF3C7;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #141416;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Viewport wrapper that centers the fixed 1600x900 16:9 stage */
+    .viewport {
+      position: fixed;
+      inset: 0;
+      bottom: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .stage {
+      width: 1600px;
+      height: 900px;
+      position: relative;
+      transform-origin: center center;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+      background: var(--paper);
+      overflow: hidden;
+    }
+
+    .slide {
+      position: absolute;
+      inset: 0;
+      padding: 40px 56px 30px;
+      background: var(--paper);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    .slide.active { opacity: 1; pointer-events: auto; }
+
+    .mono { font-family: 'IBM Plex Mono', monospace; }
+
+    /* Header & Footer */
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      border-bottom: 2.5px solid var(--ink);
+      padding-bottom: 12px;
+      flex-shrink: 0;
+    }
+
+    .kicker {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 4px;
+    }
+
+    h1.title {
+      font-size: 36px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+      line-height: 1.12;
+    }
+
+    .page-tag {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-top: 1.5px solid var(--border);
+      padding-top: 10px;
+      font-size: 13.5px;
+      color: var(--subtle);
+      flex-shrink: 0;
+    }
+
+    /* ==================== SLIDE 1 ==================== */
+    .s1-grid {
+      display: grid;
+      grid-template-columns: 1.12fr 1fr;
+      gap: 40px;
+      align-items: stretch;
+      flex: 1;
+      padding: 22px 0 18px;
+    }
+
+    .s1-left {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .brand-h1 {
+      font-size: 62px;
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      line-height: 1.0;
+      color: var(--ink);
+      margin-bottom: 10px;
+    }
+    .brand-h1 span { color: var(--accent); }
+
+    .lead {
+      font-size: 20px;
+      line-height: 1.45;
+      color: var(--muted);
+      margin-bottom: 18px;
+    }
+
+    .paradigm-box {
+      background: var(--white);
+      border: 1.5px solid var(--border);
+      border-left: 5px solid var(--accent);
+      border-radius: 8px;
+      padding: 18px 22px;
+      margin-bottom: 18px;
+    }
+    .paradigm-box strong {
+      display: block;
+      font-size: 13px;
+      font-family: 'IBM Plex Mono', monospace;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    .paradigm-box p {
+      font-size: 16.5px;
+      line-height: 1.52;
+      color: var(--ink);
+    }
+
+    .problem-cards {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .p-card {
+      background: var(--stone);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .p-card strong {
+      display: block;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+      margin-bottom: 4px;
+    }
+    .p-card span {
+      display: block;
+      font-size: 13.8px;
+      line-height: 1.42;
+      color: var(--muted);
+    }
+
+    .s1-right {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .vector-panel {
+      background: var(--white);
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      padding: 20px 22px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .panel-kicker {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    .kpi {
+      background: var(--white);
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 14px;
+    }
+    .kpi .num { font-size: 26px; font-weight: 800; color: var(--ink); font-family: 'IBM Plex Mono', monospace; line-height: 1.1; }
+    .kpi .num span { color: var(--accent); }
+    .kpi .txt { font-size: 12.5px; color: var(--muted); margin-top: 4px; line-height: 1.3; }
+
+    /* ==================== SLIDE 2: STATUS ==================== */
+    .s2-grid {
+      display: grid;
+      grid-template-columns: 1.95fr 1fr;
+      gap: 28px;
+      flex: 1;
+      padding: 20px 0 14px;
+      align-items: stretch;
+    }
+
+    .s2-left {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    table.matrix {
+      width: 100%;
+      height: 100%;
+      border-collapse: collapse;
+      font-size: 15px;
+      background: var(--white);
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    table.matrix th {
+      text-align: left;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 12.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      background: var(--stone);
+      padding: 13px 14px;
+      border-bottom: 1.5px solid var(--border);
+    }
+    table.matrix th.c, table.matrix td.c { text-align: center; width: 78px; }
+    table.matrix td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+      line-height: 1.35;
+    }
+    table.matrix tr:last-child td { border-bottom: none; }
+
+    .st {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 52px;
+      height: 28px;
+      border-radius: 5px;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .st-done { background: var(--sage-soft); color: var(--sage); border: 1.5px solid #A7DEC4; }
+    .st-part { background: var(--ochre-soft); color: var(--ochre); border: 1.5px solid #FCD34D; }
+    .st-none { background: var(--paper); color: #A1A1AA; border: 1.5px solid var(--border); }
+
+    .s2-legend {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      margin-top: 12px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    .side-stack {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .info-box {
+      background: var(--white);
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      padding: 20px 22px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .info-box h3 {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .info-box ul {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 14.5px;
+      line-height: 1.48;
+      color: var(--muted);
+    }
+    .info-box ul strong { color: var(--ink); }
+
+    /* ==================== SLIDE 3: ARCHITECTURE ==================== */
+    .s3-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 18px 0 12px;
+    }
+
+    .s3-flow {
+      display: grid;
+      grid-template-columns: 1fr 28px 1.08fr 28px 1.32fr 28px 1fr;
+      align-items: stretch;
+      flex: 1;
+    }
+
+    .col-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--accent);
+    }
+
+    .arch-col {
+      background: var(--white);
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .arch-col-hdr {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink);
+      border-bottom: 1.5px solid var(--border);
+      padding-bottom: 8px;
+    }
+
+    .mod-card {
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-top: 4px solid var(--sage);
+      border-radius: 7px;
+      padding: 14px 15px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .mod-card.part { border-top-color: var(--ochre); }
+    .mod-card.plan { border: 1.8px dashed #A1A1AA; background: var(--white); }
+
+    .mod-card strong { display: block; font-size: 15.5px; color: var(--ink); margin-bottom: 5px; }
+    .mod-card p { font-size: 13.5px; line-height: 1.45; color: var(--muted); }
+    .mod-card .tag {
+      display: inline-block;
+      margin-top: 7px;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 11.5px;
+      color: var(--ink);
+      background: var(--stone);
+      padding: 3px 8px;
+      border-radius: 4px;
+      align-self: flex-start;
+    }
+
+    .contract-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1.15fr 1fr;
+      gap: 16px;
+    }
+
+    .c-box {
+      background: var(--ink);
+      color: #F4F4F5;
+      border-radius: 8px;
+      padding: 14px 18px;
+    }
+    .c-box .c-lbl {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #FDBA74;
+      margin-bottom: 4px;
+    }
+    .c-box .c-val {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 13px;
+      line-height: 1.45;
+      color: #E4E4E7;
+    }
+
+    /* ==================== SLIDE 4: ROADMAP & DEMO ==================== */
+    .s4-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 18px 0 12px;
+    }
+
+    .roadmap-wrap {
+      position: relative;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .roadmap-table {
+      width: 100%;
+      height: 100%;
+      border-collapse: collapse;
+      background: var(--white);
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 14.5px;
+    }
+    .roadmap-table th {
+      background: var(--stone);
+      padding: 11px 14px;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 12.5px;
+      color: var(--muted);
+      border-bottom: 1.5px solid var(--border);
+      text-align: left;
+    }
+    .roadmap-table td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    .roadmap-table tr:last-child td { border-bottom: none; }
+
+    .track-cell {
+      position: relative;
+      width: 56%;
+      background-image: linear-gradient(to right, var(--border) 1px, transparent 1px);
+      background-size: 12.5% 100%;
+    }
+    .bar { height: 22px; border-radius: 4px; position: relative; }
+    .bar-done { background: var(--sage); }
+    .bar-part { background: var(--ochre); }
+    .bar-plan { background: #A1A1AA; }
+
+    .today-marker {
+      position: absolute;
+      top: 40px;
+      bottom: 0;
+      left: calc(44% + 56% * 0.34);
+      border-left: 2.5px dashed var(--accent);
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .diamond {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      top: 50%;
+      transform: translate(-50%, -50%) rotate(45deg);
+      background: var(--ink);
+    }
+    .diamond.done { background: var(--sage); }
+
+    .demo-strip {
+      background: var(--white);
+      border: 1.5px solid var(--border);
+      border-left: 5px solid var(--accent);
+      border-radius: 8px;
+      padding: 18px 22px;
+    }
+    .demo-hdr {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .demo-hdr h3 {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+    }
+    .demo-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+    .demo-item {
+      background: var(--stone);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 14px 16px;
+    }
+    .demo-item strong { display: block; font-size: 15px; color: var(--ink); margin-bottom: 5px; }
+    .demo-item span { font-size: 13.5px; color: var(--muted); line-height: 1.42; display: block; }
+
+    /* Presenter HUD */
+    .hud-bar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 44px;
+      background: #141416;
+      border-top: 1px solid #27272A;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      z-index: 50;
+      color: #A1A1AA;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 12px;
+    }
+    .hud-group { display: flex; align-items: center; gap: 10px; }
+    .hud-btn {
+      background: #27272A;
+      border: 1px solid #3F3F46;
+      color: #F4F4F5;
+      padding: 4px 11px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 12px;
+    }
+    .hud-btn:hover { background: var(--accent); border-color: var(--accent); }
+    .hud-btn.warn { border-color: #F59E0B; color: #FCD34D; }
+    .hud-btn.over { border-color: #EF4444; color: #FCA5A5; }
+
+    .notes-drawer {
+      position: fixed;
+      bottom: 52px;
+      right: 20px;
+      width: min(580px, calc(100vw - 40px));
+      max-height: 36vh;
+      overflow-y: auto;
+      background: #18181B;
+      color: #F4F4F5;
+      border: 1px solid #3F3F46;
+      border-radius: 8px;
+      padding: 16px 20px;
+      z-index: 60;
+      display: none;
+      box-shadow: 0 16px 36px rgba(0,0,0,0.45);
+    }
+    .notes-drawer.open { display: block; }
+    .notes-drawer h4 { font-family: 'IBM Plex Mono', monospace; font-size: 11px; text-transform: uppercase; color: #FDBA74; margin-bottom: 6px; }
+    .notes-drawer p { font-size: 13.5px; line-height: 1.55; }
+
+    @media print {
+      @page { size: 1600px 900px; margin: 0; }
+      html, body { overflow: visible; height: auto; background: #fff; }
+      .viewport { position: static; display: block; }
+      .stage { width: 1600px; height: auto; transform: none !important; box-shadow: none; }
+      .slide {
+        position: relative;
+        width: 1600px;
+        height: 900px;
+        opacity: 1 !important;
+        pointer-events: auto;
+        page-break-after: always;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+      }
+      .hud-bar, .notes-drawer { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="viewport" id="viewport">
+    <div class="stage" id="stage">
+
+      <!-- ==================== SLIDE 1: OVERVIEW ==================== -->
+      <section class="slide active" data-notes="Merhaba, biz CS491 T2614 ekibi. Projemiz PAWN (PİYON) — Photogrammetric Autonomous Workspace Navigator. Deprem sonrası GPS'siz ve internet erişimi olmayan hasarlı binalara ilk müdahale ekiplerinin girmesi çok riskli. Kara robotları merdiven ve enkazda takılıyor, ağır LiDAR/GPU taşıyan büyük dronelar ise dar alanlara giremiyor ve ısınma sorunu yaşıyor. Biz 80 gramlık DJI Tello mikro-İHA'ları uçan sensör olarak kullanıp tüm ORB-SLAM3 3B haritalama, 6 modelli YOLOv11 SAR algılama ve otonomi işlemlerini yer istasyonunda (ROS 2 Jazzy) çalıştırıyoruz. HAVELSAN ve AFAD ile yaptığımız görüşmelerle hem yapısal çatlak hem insan tespiti + 3B haritalama ihtiyaçlarını tek bir modüler yapıda birleştirdik.">
+        <div class="top-bar">
+          <div>
+            <div class="kicker">Bilkent University · CS491 Senior Design · Team T2614</div>
+            <div style="font-size:14px; color:var(--muted);">Mid-Term Demo · 5 min Overview + 10 min Live/Recorded Demo</div>
+          </div>
+          <div class="page-tag">01 / 04 · 22 Dec 2026</div>
+        </div>
+
+        <div class="s1-grid">
+          <div class="s1-left">
+            <div>
+              <h1 class="brand-h1">PAWN <span>(PİYON)</span></h1>
+              <p class="lead">
+                <strong>Photogrammetric Autonomous Workspace Navigator</strong> — offboard multi-drone reconnaissance, metric 3D SLAM, and post-earthquake SAR hazard perception.
+              </p>
+
+              <div class="paradigm-box">
+                <strong>Core Paradigm · "Ultra-Light Drone, Offboard Brain"</strong>
+                <p>
+                  Sub-100g DJI Tello micro-UAVs stream video and IMU/ToF telemetry over local offline Wi-Fi/UDP. All heavy compute — monocular ORB-SLAM3, 6-model YOLOv11 perception, INSARAG risk triage, and autonomous navigation — runs offboard on a ROS 2 Jazzy ground station.
+                </p>
+              </div>
+            </div>
+
+            <div class="problem-cards">
+              <div class="p-card">
+                <strong>GPS-Denied &amp; Hazardous</strong>
+                <span>Collapsed slabs, smoke, and zero external internet indoors make direct human entry lethal.</span>
+              </div>
+              <div class="p-card">
+                <strong>Why Micro-UAVs?</strong>
+                <span>UGVs stall on stairs and rubble; onboard LiDAR/GPU payloads cut flight time and overheat in hover.</span>
+              </div>
+              <div class="p-card">
+                <strong>HAVELSAN Input</strong>
+                <span>Prioritized post-earthquake structural crack &amp; heavy damage assessment prior to entry.</span>
+              </div>
+              <div class="p-card">
+                <strong>AFAD Input</strong>
+                <span>Prioritized victim detection, visual 3D mapping, autonomous pathfinding, and failsafe RTH.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="s1-right">
+            <!-- 100% Vector Mission Schematic (Zero Blurry Raster!) -->
+            <div class="vector-panel">
+              <div class="panel-kicker">
+                <span>Offboard Reconnaissance Loop</span>
+                <span style="color:var(--accent);">41 FR · 17 NFR · ISO 29148</span>
+              </div>
+              <svg viewBox="0 0 640 430" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" style="display:block;">
+                <!-- Air Segment Box -->
+                <rect x="16" y="14" width="608" height="96" rx="10" fill="#FAFAF8" stroke="#D9480F" stroke-width="2"/>
+                <text x="36" y="42" fill="#D9480F" font-family="IBM Plex Mono, monospace" font-size="12" font-weight="600">AIR SEGMENT · INDOOR GPS-DENIED ZONE</text>
+                <text x="36" y="68" fill="#18181B" font-family="Plus Jakarta Sans, sans-serif" font-size="20" font-weight="800">Ultra-Light DJI Tello Micro-UAVs (80g)</text>
+                <text x="36" y="92" fill="#52525B" font-family="Plus Jakarta Sans, sans-serif" font-size="14">720p H.264 Monocular Video · IMU · Optical Flow · ToF Height · Zero Onboard AI</text>
+
+                <!-- Bidirectional Link Arrows -->
+                <line x1="210" y1="110" x2="210" y2="156" stroke="#18181B" stroke-width="2"/>
+                <polygon points="210,160 204,148 216,148" fill="#18181B"/>
+                <text x="224" y="140" fill="#52525B" font-family="IBM Plex Mono, monospace" font-size="12">Video + IMU (UDP 8890 / 11111)</text>
+
+                <line x1="470" y1="160" x2="470" y2="114" stroke="#D9480F" stroke-width="2" stroke-dasharray="5 4"/>
+                <polygon points="470,110 464,122 476,122" fill="#D9480F"/>
+                <text x="484" y="140" fill="#D9480F" font-family="IBM Plex Mono, monospace" font-size="12">RC Cmds (UDP 8889)</text>
+
+                <!-- Ground Station Outer Container -->
+                <rect x="16" y="162" width="608" height="254" rx="10" fill="#18181B"/>
+                <text x="36" y="190" fill="#FDBA74" font-family="IBM Plex Mono, monospace" font-size="12" font-weight="600">GROUND STATION · OFFLINE LOCAL WI-FI · ROS 2 JAZZY</text>
+
+                <!-- 3 Offboard Pillars -->
+                <rect x="34" y="208" width="180" height="122" rx="8" fill="#27272A" stroke="#3F3F46" stroke-width="1.5"/>
+                <text x="48" y="234" fill="#6EE7B7" font-family="IBM Plex Mono, monospace" font-size="11.5" font-weight="600">01 · PAWN_SLAM</text>
+                <text x="48" y="258" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="700">Metric 3D Maps</text>
+                <text x="48" y="280" fill="#D4D4D8" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5">ORB-SLAM3 + telemetry</text>
+                <text x="48" y="298" fill="#D4D4D8" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5">181k dense point cloud</text>
+                <text x="48" y="316" fill="#D4D4D8" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5">Multi-flight map merge</text>
+
+                <rect x="230" y="208" width="180" height="122" rx="8" fill="#27272A" stroke="#3F3F46" stroke-width="1.5"/>
+                <text x="244" y="234" fill="#FCD34D" font-family="IBM Plex Mono, monospace" font-size="11.5" font-weight="600">02 · PAWN_VISION</text>
+                <text x="244" y="258" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="700">SAR Perception</text>
+                <text x="244" y="280" fill="#D4D4D8" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5">6× YOLOv11 V3.2 suite</text>
+                <text x="244" y="298" fill="#D4D4D8" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5">Victims · Fire · Signs · Cracks</text>
+                <text x="244" y="316" fill="#D4D4D8" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5">0.012 ms INSARAG P1–P5</text>
+
+                <rect x="426" y="208" width="180" height="122" rx="8" fill="#27272A" stroke="#3F3F46" stroke-width="1.5"/>
+                <text x="440" y="234" fill="#FDBA74" font-family="IBM Plex Mono, monospace" font-size="11.5" font-weight="600">03 · AUTOPILOT</text>
+                <text x="440" y="258" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="16" font-weight="700">Explore &amp; RTH</text>
+                <text x="440" y="280" fill="#D4D4D8" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5">Frontier + 3D Voxel A*</text>
+                <text x="440" y="298" fill="#D4D4D8" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5">Active inspection orbit</text>
+                <text x="440" y="316" fill="#D4D4D8" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5">Breadcrumb RTH &amp; Override</text>
+
+                <!-- Bottom GCS Operator Bar -->
+                <rect x="34" y="346" width="572" height="52" rx="7" fill="#D9480F"/>
+                <text x="320" y="370" text-anchor="middle" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="15.5" font-weight="800">Offline Web GCS (pawn_gcs) · Live Vision, Autonomy &amp; 2D Map Tabs</text>
+                <text x="320" y="388" text-anchor="middle" fill="#FFEDD5" font-family="IBM Plex Mono, monospace" font-size="11.5">Dead-Man Hover · Emergency Stop · Synced MP4/CSV Recorder · /drone_&lt;id&gt;/ Scaling</text>
+              </svg>
+            </div>
+
+            <div class="kpi-grid">
+              <div class="kpi"><div class="num">80<span>g</span></div><div class="txt">Indoor-safe Tello UAV</div></div>
+              <div class="kpi"><div class="num">181<span>k</span></div><div class="txt">Dense 3D cloud pts</div></div>
+              <div class="kpi"><div class="num">6<span>×</span></div><div class="txt">YOLOv11 SAR models</div></div>
+              <div class="kpi"><div class="num">0.01<span>ms</span></div><div class="txt">INSARAG risk triage</div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="footer">
+          <span><strong>Team T2614:</strong> Lütfü Heysem Kızıloğlu · Burkay Tunçtürk · Nijat Mukhtarov · Şebnem Bihter Keleş · Doğa Ertürk</span>
+          <span><strong>Supervisor:</strong> Dr. Salih Özgür Öğüz · pawn-air.github.io/PAWN</span>
+        </div>
+      </section>
+
+      <!-- ==================== SLIDE 2: STATUS ==================== -->
+      <section class="slide" data-notes="İkinci slaytta mevcut ilerleme durumumuzun şeffaf özetini paylaşıyoruz. Donanım ve UDP bağlantısı, offline Web GCS ve ROS 2 köprüsü uçtan uca tamamlandı ve doğrulandı. Metric SLAM tarafında gerçek Tello uçuşlarından 181 bin ve 132 bin noktalı bulutlar ve iki uçuşun harita birleştirmesi çalışıyor. Vision V3.2 modelleri (6 YOLOv11 modeli + 0.012 ms INSARAG) geliştirildi ancak tam sistem entegrasyonu sürüyor. Docker tarafı kuruldu ancak tüm canlı yığınla tam entegrasyonu devam ediyor. Autopilot tarafında ise çekirdek frontier/A*/RTH prototipi ve simülasyon testleri hazır ama otopilot henüz tam olarak inşa edilmiş değil; bahar döneminde fiziksel uçuşa bağlanacak.">
+        <div class="top-bar">
+          <div>
+            <div class="kicker">Project Status &amp; Verification</div>
+            <h1 class="title">Hardware, GCS &amp; SLAM Run Today; Full Integration &amp; Autopilot Next</h1>
+          </div>
+          <div class="page-tag">02 / 04</div>
+        </div>
+
+        <div class="s2-grid">
+          <div class="s2-left">
+            <table class="matrix">
+              <thead>
+                <tr>
+                  <th>Workstream</th>
+                  <th class="c">Des.</th>
+                  <th class="c">Built</th>
+                  <th class="c">Integ.</th>
+                  <th class="c">Valid.</th>
+                  <th>Repository Evidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Hardware &amp; UDP Link</strong></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td>2× DJI Tello · UDP cmd/state/video · synced MP4 + CSV recorder</td>
+                </tr>
+                <tr>
+                  <td><strong>Web GCS (pawn_gcs)</strong></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td>Offline FastAPI + WS UI · Vision / Autonomy / Map tabs · 5/5 tests</td>
+                </tr>
+                <tr>
+                  <td><strong>ROS 2 Bridge &amp; Contracts</strong></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td>REP-103 FLU · pawn_interfaces · pawn_gcs_bridge · 8/8 unit tests</td>
+                </tr>
+                <tr>
+                  <td><strong>Metric SLAM (pawn_slam)</strong></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-part">~</span></td>
+                  <td>ORB-SLAM3 + telemetry fusion · 181k &amp; 132k pts · 2-flight merge</td>
+                </tr>
+                <tr>
+                  <td><strong>SAR Vision (pawn_vision)</strong></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-part">~</span></td>
+                  <td class="c"><span class="st st-none">—</span></td>
+                  <td>6× YOLOv11 V3.2 (lying 0.960, signs 92.5% real) · full ROS integration ongoing</td>
+                </tr>
+                <tr>
+                  <td><strong>Docker &amp; Bringup</strong></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-part">~</span></td>
+                  <td class="c"><span class="st st-none">—</span></td>
+                  <td>Compose &amp; ./docker/up.sh configs valid · full live stack integration ongoing</td>
+                </tr>
+                <tr>
+                  <td><strong>Autopilot (pawn_autopilot)</strong></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-part">~</span></td>
+                  <td class="c"><span class="st st-none">—</span></td>
+                  <td class="c"><span class="st st-none">—</span></td>
+                  <td>Frontier + 3D A* + RTH prototype (14/14 unit tests); full build in progress</td>
+                </tr>
+                <tr>
+                  <td><strong>2D→3D Raycast &amp; Dual Flight</strong></td>
+                  <td class="c"><span class="st st-done">✓</span></td>
+                  <td class="c"><span class="st st-part">~</span></td>
+                  <td class="c"><span class="st st-none">—</span></td>
+                  <td class="c"><span class="st st-none">—</span></td>
+                  <td>Detection2D raycast_uv &amp; 2-flight replay ready · live airborne in CS492</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div class="s2-legend">
+              <span><span class="st st-done" style="width:32px; height:22px; font-size:12px;">✓</span> Done</span>
+              <span><span class="st st-part" style="width:32px; height:22px; font-size:12px;">~</span> Partial / In Progress</span>
+              <span><span class="st st-none" style="width:32px; height:22px; font-size:12px;">—</span> Pending</span>
+              <span style="margin-left:auto;"><strong>Tests:</strong> 38/38 native unit tests · 17/17 Docker ROS 2 colcon tests</span>
+            </div>
+          </div>
+
+          <div class="side-stack">
+            <div class="info-box">
+              <h3>Verified Achievements (CS491)</h3>
+              <ul>
+                <li><strong>Real Indoor 3D Maps:</strong> 181k &amp; 132k dense colored clouds plus 2-flight global map merge from physical DJI Tello recordings.</li>
+                <li><strong>V3.2 SAR Models:</strong> Lying-person detector cut false under-debris alarms from 46 → 8; ISO 7010 signs hit 92.5% on real photos.</li>
+                <li><strong>Offline Field GCS:</strong> Zero-build browser console over Tello Wi-Fi with dead-man hover, emergency stop, and synced MP4/CSV replay.</li>
+                <li><strong>Strict Contracts:</strong> All packages follow REP-103 FLU frames and <span class="mono">/drone_&lt;id&gt;/</span> namespaces.</li>
+              </ul>
+            </div>
+
+            <div class="info-box">
+              <h3>Active Risks &amp; Mitigations</h3>
+              <ul>
+                <li><strong>Flat / textureless walls:</strong> ~12–13% depth density → fused with Tello height &amp; velocity telemetry for metric stability.</li>
+                <li><strong>Vision &amp; Docker wiring:</strong> Finalizing live GPU/bridge integration and runtime module throttling for field laptops.</li>
+                <li><strong>Autopilot completion:</strong> Needs live obstacle/frontier topics from SLAM before closed-loop physical indoor flight.</li>
+                <li><strong>Link / pose dropout:</strong> Mitigated via local offline Wi-Fi, 1.5 s pose-timeout hover, and breadcrumb RTH corridor.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="footer">
+          <span>PAWN (PİYON) · Team T2614 · CS491 Mid-Term Review</span>
+          <span>02 / 04</span>
+        </div>
+      </section>
+
+      <!-- ==================== SLIDE 3: ARCHITECTURE ==================== -->
+      <section class="slide" data-notes="Üçüncü slaytta uçtan uca mimarimizi soldan sağa veri akışıyla görüyorsunuz. Sol sütunda DJI Tello ve kayıtlı uçuş dosyaları var. İkinci sütunda FastAPI Web GCS ve pawn_gcs_bridge, UDP video ve telemetriyi zaman damgalarıyla REP-103 FLU standardına çevirip ROS 2 Jazzy'ye aktarıyor. Üçüncü sütunda üç ana işleme paketi çalışıyor: pawn_slam (ORB-SLAM3 + metrik füzyon), pawn_vision (6 YOLOv11 modeli + Temporal Trust + INSARAG) ve geliştirme aşamasındaki pawn_autopilot. En sağda ise bahar döneminde (CS492) döngüyü kapatacak 2B→3B raycaster, canlı OctoMap engel akışı ve iki drone eşzamanlı uçuş hedeflerimiz yer alıyor.">
+        <div class="top-bar">
+          <div>
+            <div class="kicker">System Architecture &amp; ROS 2 Contracts</div>
+            <h1 class="title">Modular Offboard Pipeline Under /drone_&lt;id&gt;/ Namespaces</h1>
+          </div>
+          <div class="page-tag">03 / 04</div>
+        </div>
+
+        <div class="s3-wrap">
+          <div class="s3-flow">
+            <!-- Col 1 -->
+            <div class="arch-col">
+              <div class="arch-col-hdr">1. Air &amp; Capture</div>
+              <div class="mod-card">
+                <strong>DJI Tello (2× Hardware)</strong>
+                <p>720p H.264 monocular video, IMU, optical flow &amp; ToF height over offline local Wi-Fi UDP.</p>
+                <span class="tag">UDP 8889 / 8890 / 11111</span>
+              </div>
+              <div class="mod-card">
+                <strong>Session Recorder / Replay</strong>
+                <p>Synced MP4 + <span class="mono">frames.csv</span> + telemetry CSV + raw UDP log for repeatable SLAM &amp; Vision benchmarks.</p>
+                <span class="tag">session_player · MCAP</span>
+              </div>
+            </div>
+
+            <div class="col-arrow">→</div>
+
+            <!-- Col 2 -->
+            <div class="arch-col">
+              <div class="arch-col-hdr">2. GCS &amp; ROS Bridge</div>
+              <div class="mod-card">
+                <strong>pawn_gcs (FastAPI + WS)</strong>
+                <p>Zero-build browser console, Mode-2 keyboard control, dead-man hover, emergency stop, live Vision / Autonomy / 2D Map tabs.</p>
+                <span class="tag">REST /api/* · /ws/video/{id}</span>
+              </div>
+              <div class="mod-card">
+                <strong>pawn_gcs_bridge (rclpy)</strong>
+                <p>12-byte (<span class="mono">&lt;Id</span>) timestamp sync, aircraft → FLU Imu, FLU Twist → Tello RC sticks, ROS → GCS HUD &amp; Trigger services.</p>
+                <span class="tag">/camera/image_raw · /imu</span>
+              </div>
+            </div>
+
+            <div class="col-arrow">→</div>
+
+            <!-- Col 3 -->
+            <div class="arch-col">
+              <div class="arch-col-hdr">3. ROS 2 Jazzy Brain</div>
+              <div class="mod-card">
+                <strong>pawn_slam (ORB-SLAM3)</strong>
+                <p>Calibrated monocular ORB-SLAM3 + telemetry metric fusion, plane-sweep dense clouds (181k pts), multi-flight global map merge.</p>
+                <span class="tag">/slam/pose · /global_map</span>
+              </div>
+              <div class="mod-card part">
+                <strong>pawn_vision V3.2 (Integrating)</strong>
+                <p>6× YOLOv11 (lying victims, fire/smoke, ISO signs, cracks), Temporal Trust Tracker, 0.012 ms INSARAG P1–P5 triage.</p>
+                <span class="tag">/detections_2d · /risk_report</span>
+              </div>
+              <div class="mod-card part">
+                <strong>pawn_autopilot (Building)</strong>
+                <p>Frontier utility planner, 26-conn 3D voxel A*, Active Perception (<span class="mono">INSPECTING</span>), low-battery &amp; breadcrumb RTH.</p>
+                <span class="tag">/cmd_vel · /planned_path</span>
+              </div>
+            </div>
+
+            <div class="col-arrow">→</div>
+
+            <!-- Col 4 -->
+            <div class="arch-col">
+              <div class="arch-col-hdr">4. CS492 Targets</div>
+              <div class="mod-card plan">
+                <strong>2D → 3D Hazard Raycaster</strong>
+                <p>Project <span class="mono">Detection2D</span> pixels onto 3D SLAM map to spawn deduplicated 3D hazard pins.</p>
+                <span class="tag">/hazards/confirmed_3d</span>
+              </div>
+              <div class="mod-card plan">
+                <strong>Live Obstacle Bridge</strong>
+                <p>Stream live OctoMap frontiers &amp; closest-obstacle vectors directly to <span class="mono">pawn_autopilot</span>.</p>
+                <span class="tag">/autopilot/frontiers</span>
+              </div>
+              <div class="mod-card plan">
+                <strong>Dual-Tello Live Flight</strong>
+                <p>Simultaneous physical indoor flight merging live into one shared <span class="mono">world</span> frame.</p>
+                <span class="tag">drone_1 + drone_2</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="contract-grid">
+            <div class="c-box">
+              <div class="c-lbl">TF2 Frame Hierarchy (REP-103 FLU · Meters)</div>
+              <div class="c-val">world → drone_&lt;id&gt;/odom → base_link → camera_optical_frame</div>
+            </div>
+            <div class="c-box">
+              <div class="c-lbl">Custom ROS 2 Interfaces (pawn_interfaces)</div>
+              <div class="c-val">Detection2D.msg (stamp, bbox, raycast_uv, crop) · Hazard3D.msg</div>
+            </div>
+            <div class="c-box">
+              <div class="c-lbl">Legend &amp; Launch Entrypoints</div>
+              <div class="c-val">
+                <span style="color:#6EE7B7;">■ Integrated</span> · <span style="color:#FCD34D;">■ Partial</span> · <span style="color:#A1A1AA;">□ CS492</span> · ./pawn.sh · ./docker/up.sh
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="footer">
+          <span>PAWN (PİYON) · Team T2614 · CS491 Mid-Term Review</span>
+          <span>03 / 04</span>
+        </div>
+      </section>
+
+      <!-- ==================== SLIDE 4: ROADMAP & DEMO ==================== -->
+      <section class="slide" data-notes="Son slaytta Ekim 2026'dan Mayıs 2027'ye yol haritamızı ve hemen şimdi geçeceğimiz 10 dakikalık demonun akışını görüyorsunuz. WP1 ve WP2 tamamlandı; SLAM, Vision entegrasyonu ve Autopilot inşası bahar başında tamamlanıp 2B→3B raycasting, iki drone harita birleştirme ve gerçek kapalı alan otonom uçuş doğrulamasına geçilecek. Şimdi 10 dakikalık demoda sırasıyla Web GCS ve Tello akışı, PAWN Vision V3.2 canlı algılama, RViz2/Rerun üzerinde 3B SLAM & harita birleştirme ve ROS 2 entegrasyon durumunu göstereceğiz.">
+        <div class="top-bar">
+          <div>
+            <div class="kicker">Schedule &amp; Demo Transition</div>
+            <h1 class="title">Roadmap (Oct 2026 → May 2027) &amp; 10-Minute Demo Agenda</h1>
+          </div>
+          <div class="page-tag">04 / 04</div>
+        </div>
+
+        <div class="s4-body">
+          <div class="roadmap-wrap">
+            <div class="today-marker"></div>
+            <table class="roadmap-table">
+              <thead>
+                <tr>
+                  <th style="width:28%;">Work Package</th>
+                  <th style="width:16%;">Owner(s)</th>
+                  <th class="track-cell" style="padding:11px 0;">
+                    <div style="display:grid; grid-template-columns:repeat(8,1fr); text-align:center;">
+                      <span>Oct</span><span>Nov</span><span style="color:var(--accent); font-weight:700;">Dec ★</span>
+                      <span>Jan</span><span>Feb</span><span>Mar</span><span>Apr</span><span>May</span>
+                    </div>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>WP1 Proposal, Spec &amp; Analysis</strong></td>
+                  <td style="color:var(--muted);">Whole team</td>
+                  <td class="track-cell"><div class="bar bar-done" style="left:1%; width:33%;"></div></td>
+                </tr>
+                <tr>
+                  <td><strong>WP2 Hardware, Web GCS &amp; Bridge</strong></td>
+                  <td style="color:var(--muted);">Burkay · Lütfü</td>
+                  <td class="track-cell"><div class="bar bar-done" style="left:6%; width:28%;"></div></td>
+                </tr>
+                <tr>
+                  <td><strong>WP3 Metric SLAM &amp; Dense Map</strong></td>
+                  <td style="color:var(--muted);">Burkay · Şebnem · Doğa</td>
+                  <td class="track-cell"><div class="bar bar-part" style="left:14%; width:40%;"></div></td>
+                </tr>
+                <tr>
+                  <td><strong>WP4 SAR Vision V3.2 &amp; Integration</strong></td>
+                  <td style="color:var(--muted);">Nijat</td>
+                  <td class="track-cell"><div class="bar bar-part" style="left:14%; width:36%;"></div></td>
+                </tr>
+                <tr>
+                  <td><strong>WP5 Autopilot &amp; Docker Full Stack</strong></td>
+                  <td style="color:var(--muted);">Lütfü · Doğa</td>
+                  <td class="track-cell"><div class="bar bar-part" style="left:26%; width:42%;"></div></td>
+                </tr>
+                <tr>
+                  <td><strong>WP6 2D→3D Raycast &amp; Dual-Drone</strong></td>
+                  <td style="color:var(--muted);">Burkay · Şebnem · Doğa</td>
+                  <td class="track-cell"><div class="bar bar-plan" style="left:40%; width:36%;"></div></td>
+                </tr>
+                <tr>
+                  <td><strong>WP7 Physical Flight &amp; Final Demo</strong></td>
+                  <td style="color:var(--muted);">Whole team</td>
+                  <td class="track-cell"><div class="bar bar-plan" style="left:66%; width:32%;"></div></td>
+                </tr>
+                <tr>
+                  <td><strong>Milestone Gates (M1 → M5)</strong></td>
+                  <td style="color:var(--muted); font-size:12.5px;">CS491 → CS492</td>
+                  <td class="track-cell" style="height:40px;">
+                    <div class="diamond done" style="left:34%;" title="M1: CS491 Demo"></div>
+                    <div class="diamond" style="left:54%;" title="M2: Vision &amp; Docker Integrated"></div>
+                    <div class="diamond" style="left:69%;" title="M3: 2D→3D Raycast &amp; Single-UAV Flight"></div>
+                    <div class="diamond" style="left:82%;" title="M4: Dual-Tello Live Map Merge"></div>
+                    <div class="diamond" style="left:96%;" title="M5: Final Evaluation &amp; Demo"></div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="demo-strip">
+            <div class="demo-hdr">
+              <h3>Up Next — 10-Minute Live &amp; Recorded System Demo</h3>
+              <span style="font-size:12.5px; color:var(--muted); font-family:'IBM Plex Mono', monospace;">
+                <span style="color:var(--sage);">■ Done</span> &nbsp;·&nbsp; <span style="color:var(--ochre);">■ In Progress</span> &nbsp;·&nbsp; <span style="color:#71717A;">■ Planned</span> &nbsp;·&nbsp; <span style="color:var(--accent);">★ Today: 22 Dec</span>
+              </span>
+            </div>
+            <div class="demo-grid">
+              <div class="demo-item">
+                <strong>01 · Web GCS &amp; Tello Link</strong>
+                <span>Offline FastAPI GCS, live/recorded video, telemetry charts, flight replay &amp; safety controls.</span>
+              </div>
+              <div class="demo-item">
+                <strong>02 · PAWN Vision V3.2</strong>
+                <span>Real-time lying-person, fire/smoke, ISO 7010 signs, structural cracks &amp; INSARAG triage HUD.</span>
+              </div>
+              <div class="demo-item">
+                <strong>03 · 3D SLAM &amp; Map Merge</strong>
+                <span>RViz2 &amp; Rerun: ORB-SLAM3 trajectory, 181k-point colored 3D cloud &amp; 2-flight global merge.</span>
+              </div>
+              <div class="demo-item">
+                <strong>04 · ROS 2 &amp; Autopilot</strong>
+                <span>Bridge topics, GCS Vision/Autonomy/Map tabs, frontier/3D A* &amp; RTH walkthrough.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="footer">
+          <span><strong>Milestones:</strong> M1 CS491 Demo · M2 Full Vision/Docker Integration · M3 2D→3D Raycast &amp; Single-UAV Flight · M4 Dual-Drone Merge · M5 Final Demo</span>
+          <span>04 / 04</span>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <div class="notes-drawer" id="notesDrawer">
+    <h4>Speaker Notes (Press N to toggle)</h4>
+    <p id="notesText"></p>
+  </div>
+
+  <div class="hud-bar">
+    <div class="hud-group">
+      <strong style="color:#fff;">PAWN (PİYON)</strong>
+      <span>·</span>
+      <span id="slideCounter">1 / 4</span>
+    </div>
+    <div class="hud-group">
+      <button class="hud-btn" id="timerToggle" title="Start / Pause 5:00 Timer">▶ 05:00</button>
+      <button class="hud-btn" id="timerReset" title="Reset Timer">↺</button>
+      <button class="hud-btn" id="notesBtn" title="Toggle Speaker Notes (N)">Notes (N)</button>
+      <button class="hud-btn" id="prevBtn" title="Previous Slide (←)">←</button>
+      <button class="hud-btn" id="nextBtn" title="Next Slide (→)">→</button>
+      <button class="hud-btn" id="fsBtn" title="Fullscreen (F)">⛶</button>
+    </div>
+  </div>
+
+  <script>
+    const stage = document.getElementById('stage');
+    const viewport = document.getElementById('viewport');
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    const counter = document.getElementById('slideCounter');
+    const notesDrawer = document.getElementById('notesDrawer');
+    const notesText = document.getElementById('notesText');
+    let idx = 0;
+
+    // Fit 1600x900 stage cleanly to any screen size without dead whitespace
+    function fitStage() {
+      const vw = viewport.clientWidth;
+      const vh = viewport.clientHeight;
+      const scale = Math.min(vw / 1600, vh / 900);
+      stage.style.transform = `scale(${scale})`;
+    }
+    window.addEventListener('resize', fitStage);
+    fitStage();
+
+    function showSlide(n) {
+      idx = Math.max(0, Math.min(slides.length - 1, n));
+      slides.forEach((s, i) => s.classList.toggle('active', i === idx));
+      counter.textContent = `${idx + 1} / ${slides.length}`;
+      notesText.textContent = slides[idx].dataset.notes || '';
+    }
+
+    document.getElementById('prevBtn').onclick = () => showSlide(idx - 1);
+    document.getElementById('nextBtn').onclick = () => showSlide(idx + 1);
+    document.getElementById('notesBtn').onclick = () => notesDrawer.classList.toggle('open');
+    document.getElementById('fsBtn').onclick = () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+      else document.exitFullscreen();
+    };
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+        e.preventDefault(); showSlide(idx + 1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault(); showSlide(idx - 1);
+      } else if (e.key.toLowerCase() === 'n') {
+        notesDrawer.classList.toggle('open');
+      } else if (e.key.toLowerCase() === 'f') {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+        else document.exitFullscreen();
+      }
+    });
+
+    const TOTAL = 300;
+    let remaining = TOTAL;
+    let running = false;
+    let handle = null;
+    const timerBtn = document.getElementById('timerToggle');
+
+    function renderTimer() {
+      const neg = remaining < 0;
+      const abs = Math.abs(remaining);
+      const m = String(Math.floor(abs / 60)).padStart(2, '0');
+      const s = String(abs % 60).padStart(2, '0');
+      timerBtn.textContent = `${running ? '⏸' : '▶'} ${neg ? '-' : ''}${m}:${s}`;
+      timerBtn.classList.toggle('warn', remaining <= 60 && remaining > 0);
+      timerBtn.classList.toggle('over', remaining <= 0);
+    }
+
+    timerBtn.onclick = () => {
+      running = !running;
+      if (running) handle = setInterval(() => { remaining--; renderTimer(); }, 1000);
+      else clearInterval(handle);
+      renderTimer();
+    };
+
+    document.getElementById('timerReset').onclick = () => {
+      clearInterval(handle);
+      running = false;
+      remaining = TOTAL;
+      renderTimer();
+    };
+
+    showSlide(0);
+    renderTimer();
+  </script>
+</body>
+</html>
