@@ -328,7 +328,7 @@ class TemporalTracker:
                         ),
                     }
                 )
-            elif status == "ENKAZ_ALTI_KISMI_GORUNUM":
+            elif status in ("ENKAZ_ALTI_KISMI_GORUNUM", "KISMI_GORUNUM_ENGEL_ARKASI"):
                 goals.append(
                     {
                         "target_track_id": tr.track_id,

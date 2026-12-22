@@ -38,6 +38,10 @@ ANIMAL_CLASS_IDS = {
     16: "Kopek (Dog)",
 }
 
+FALLEN_MODEL_NAME = "person_fallen_yolo11s.pt"
+FALLEN_CLS_UPRIGHT = 0  # insan
+FALLEN_CLS_LYING = 1  # yerde_yatan_insan
+
 SKELETON_EDGES = [
     (5, 6),
     (5, 11),
@@ -114,6 +118,15 @@ class HumanAnimalSARDetector:
 
         self.det_model = YOLO(str(det_path))
         self.pose_model = YOLO(str(pose_path))
+
+        # İsteğe bağlı: iç mekân için eğitilmiş insan / yerde yatan insan dedektörü.
+        # Yoksa modül eski (yalnızca poz kurallı) davranışla çalışır.
+        fallen_path = find_weight(FALLEN_MODEL_NAME) or (self.models_dir / FALLEN_MODEL_NAME)
+        self.fallen_model = YOLO(str(fallen_path)) if Path(fallen_path).exists() else None
+        print(
+            f"[BİLGİ] Modül 1 yerde-yatan dedektörü: "
+            f"{Path(fallen_path).name if self.fallen_model else 'YOK (yalnızca poz kuralları)'}"
+        )
 
     @staticmethod
     def check_edge_proximity(
@@ -290,6 +303,94 @@ class HumanAnimalSARDetector:
             torso_angle_deg,
             visible_parts,
         )
+
+    @staticmethod
+    def _status_color(status_code: str) -> Tuple[int, int, int]:
+        if status_code == "YERDE_YATIYOR_KRITIK":
+            return (0, 0, 255)
+        if status_code in ("ENKAZ_ALTI_KISMI_GORUNUM", "OTURUYOR_COMELMIS"):
+            return (0, 140, 255)
+        if status_code in ("KADRAJ_KIRPILMASI_BELIRSIZ", "KISMI_GORUNUM_ENGEL_ARKASI"):
+            return (0, 215, 255)
+        return (0, 200, 0)
+
+    @staticmethod
+    def _is_head_upright(keypoints_xy: np.ndarray, keypoints_conf: np.ndarray) -> bool:
+        """Baş, omuzların belirgin biçimde üstünde mi (dik duran/oturan üst gövde)?"""
+        vis = keypoints_conf > 0.38
+        h_pts = [keypoints_xy[i] for i in range(5) if vis[i]]
+        s_pts = [keypoints_xy[i] for i in (5, 6) if vis[i]]
+        if not h_pts or not s_pts:
+            return False
+        h_c = np.mean(h_pts, axis=0)
+        s_c = np.mean(s_pts, axis=0)
+        return bool((s_c[1] - h_c[1]) > abs(float(s_c[0] - h_c[0])) * 0.70)
+
+    @staticmethod
+    def _furniture_occludes_lower_body(
+        person_box: List[float], furniture_boxes: List[List[float]]
+    ) -> bool:
+        """Kişinin görünen alt kenarı bir masa/sandalye/ekran vb. ile kesişiyor mu?
+        (Masa arkasında oturan kişinin bacakları mobilyanın arkasında kalır.)"""
+        x1, y1, x2, y2 = person_box
+        pw = max(1.0, x2 - x1)
+        ph = max(1.0, y2 - y1)
+        for fx1, fy1, fx2, fy2 in furniture_boxes:
+            x_overlap = max(0.0, min(x2, fx2) - max(x1, fx1))
+            if x_overlap < 0.30 * pw:
+                continue
+            if fy1 <= y2 + 0.15 * ph and fy2 >= y2 - 0.25 * ph and fy1 > y1 + 0.15 * ph:
+                return True
+        return False
+
+    def _refine_victim_status(
+        self,
+        bbox: List[float],
+        status_code: str,
+        label_text: str,
+        fallen_dets: List[Tuple[List[float], float, int]],
+        furniture_boxes: List[List[float]],
+        head_upright: bool,
+        img_w: int,
+        img_h: int,
+    ) -> Tuple[str, str]:
+        """Poz kurallarının verdiği durumu iç mekân modeli ve mobilya bağlamıyla düzeltir.
+
+        - İç mekân modeli kişiyi yüksek güvenle "yerde yatan" görürse -> YERDE_YATIYOR_KRITIK.
+        - Poz kuralı "yerde" dese de model kişiyi güvenle "insan (dik)" görürse -> OTURUYOR_COMELMIS.
+        - "Enkaz altı" kritik kararı, alt gövdeyi bir mobilya kapatıyorsa ya da model kişiyi dik
+          bir insan olarak görüp baş dik duruyorsa veya modelin kutusu kişiyle büyük ölçüde
+          örtüşüyorsa (masa arkasında oturan / sırtı dönük kişi) KISMI_GORUNUM_ENGEL_ARKASI'na düşürülür.
+          Bu durum aktif algılamada yine yörünge (orbit) teyit manevrası ister.
+        """
+        best, best_iou = None, 0.35
+        for fd in fallen_dets:
+            ov = self._compute_iou(bbox, fd[0])
+            if ov > best_iou:
+                best, best_iou = fd, ov
+        # Üst kenardan kesilmiş kutularda (kameraya çok yakın, masada oturan kişinin gövdesi)
+        # model geniş kutuyu "yerde yatan" sanıyor; bu durumda modelin "yerde" kararı kullanılmaz.
+        lying_trustworthy = not self.check_edge_proximity(bbox, img_w, img_h)["touches_top"]
+        if (
+            best is not None
+            and best[2] == FALLEN_CLS_LYING
+            and best[1] >= 0.45
+            and lying_trustworthy
+        ):
+            return "YERDE_YATIYOR_KRITIK", "INSAN: YERDE YATIYOR / DUSMUS (KRITIK)"
+        model_upright = best is not None and best[2] == FALLEN_CLS_UPRIGHT and best[1] >= 0.55
+
+        if status_code == "YERDE_YATIYOR_KRITIK" and model_upright:
+            return "OTURUYOR_COMELMIS", "INSAN: COMELMIS / OTURUYOR (YARDIM BEKLIYOR)"
+        if status_code == "ENKAZ_ALTI_KISMI_GORUNUM" and (
+            self._furniture_occludes_lower_body(bbox, furniture_boxes)
+            or (model_upright and (head_upright or best_iou >= 0.60))
+        ):
+            return (
+                "KISMI_GORUNUM_ENGEL_ARKASI",
+                "INSAN: KISMI GORUNUM (MASA/ENGEL ARKASI - TEYIT)",
+            )
+        return status_code, label_text
 
     @staticmethod
     def _compute_iou(boxA: List[float], boxB: List[float]) -> float:
@@ -487,6 +588,20 @@ class HumanAnimalSARDetector:
                 elif cid == 0:
                     det_person_candidates.append((fbox, fconf))
 
+        # 1b. ADIM: İç mekân insan / yerde yatan insan dedektörü (varsa)
+        fallen_dets: List[Tuple[List[float], float, int]] = []
+        if self.fallen_model is not None:
+            f_res = self.fallen_model.predict(
+                source=frame, conf=0.35, device=self.device, verbose=False, **pred_extra
+            )[0]
+            if f_res.boxes is not None and len(f_res.boxes) > 0:
+                for fb, fc, fk in zip(
+                    f_res.boxes.xyxy.cpu().numpy(),
+                    f_res.boxes.conf.cpu().numpy(),
+                    f_res.boxes.cls.cpu().numpy().astype(int),
+                ):
+                    fallen_dets.append(([float(v) for v in fb], float(fc), int(fk)))
+
         # 2. ADIM: Standart (0°) + Rotasyonlu (90°) Pose Tespiti
         pose_results = self.pose_model.predict(
             source=frame, conf=conf_threshold, device=self.device, verbose=False, **pred_extra
@@ -576,6 +691,16 @@ class HumanAnimalSARDetector:
             status_code, label_text, torso_angle, vis_parts = self._analyze_human_posture(
                 bbox, kxy, kconf, img_h, img_w
             )
+            status_code, label_text = self._refine_victim_status(
+                bbox,
+                status_code,
+                label_text,
+                fallen_dets,
+                indoor_furniture_boxes,
+                self._is_head_upright(kxy, kconf),
+                img_w,
+                img_h,
+            )
             if status_code == "AYAKTA" and conf < 0.45:
                 continue
             if status_code == "KADRAJ_KIRPILMASI_BELIRSIZ" and conf < 0.52 and not confirmed_by_det:
@@ -618,15 +743,7 @@ class HumanAnimalSARDetector:
             )
 
             if save_output:
-                if status_code == "YERDE_YATIYOR_KRITIK":
-                    color = (0, 0, 255)
-                elif status_code in ("ENKAZ_ALTI_KISMI_GORUNUM", "OTURUYOR_COMELMIS"):
-                    color = (0, 140, 255)
-                elif status_code == "KADRAJ_KIRPILMASI_BELIRSIZ":
-                    color = (0, 215, 255)
-                else:
-                    color = (0, 200, 0)
-
+                color = self._status_color(status_code)
                 self._draw_skeleton(annotated, kxy, kconf)
                 self._draw_detection_box(
                     annotated, bbox, f"{label_text} ({conf:.0%})", (cx, cy), color
@@ -675,6 +792,13 @@ class HumanAnimalSARDetector:
                 label_text = "INSAN: ENKAZ ALTI / KISMI GORUNUM"
                 color = (0, 140, 255)
 
+            refined_code, label_text = self._refine_victim_status(
+                bbox, status_code, label_text, fallen_dets, indoor_furniture_boxes, False, img_w, img_h
+            )
+            if refined_code != status_code:
+                status_code = refined_code
+                color = self._status_color(status_code)
+
             detections_report.append(
                 {
                     "category": "human",
@@ -697,6 +821,50 @@ class HumanAnimalSARDetector:
             if save_output:
                 self._draw_detection_box(
                     annotated, bbox, f"{label_text} ({conf:.0%})", (cx, cy), color
+                )
+
+        # 3b. ADIM: Poz ve COCO modellerinin kaçırdığı, iç mekân modelinin yüksek güvenle
+        # bulduğu yerde yatan insanlar (ör. yandan/yukarıdan görülen, iskeleti çıkmayan kişi)
+        reported_humans = [d["bbox_xyxy"] for d in detections_report if d["category"] == "human"]
+        for fbox, fconf, fcls in fallen_dets:
+            # Tek başına (poz/COCO desteği olmadan) kritik alarm: yüksek güven, kadraj içinde tam
+            # görünen ve yakın çekim olmayan kutu şartı (dama tahtası, sandalyedeki mont vb. elenir).
+            if fcls != FALLEN_CLS_LYING or fconf < 0.88:
+                continue
+            if self.check_edge_proximity(fbox, img_w, img_h)["touches_top"]:
+                continue
+            if (fbox[2] - fbox[0]) * (fbox[3] - fbox[1]) > 0.35 * img_w * img_h:
+                continue
+            if any(self._compute_iou(fbox, hb) > 0.30 for hb in reported_humans):
+                continue
+            if any(self._compute_iou(fbox, abox) > 0.25 for abox, _, _ in det_animal_candidates):
+                continue
+            reported_humans.append(fbox)
+            cx = int((fbox[0] + fbox[2]) / 2)
+            cy = int((fbox[1] + fbox[3]) / 2)
+            label_text = "INSAN: YERDE YATIYOR / DUSMUS (KRITIK)"
+            detections_report.append(
+                {
+                    "category": "human",
+                    "class_name": "person",
+                    "status": "YERDE_YATIYOR_KRITIK",
+                    "description": label_text,
+                    "visible_body_parts": [],
+                    "confidence": round(fconf, 3),
+                    "torso_angle_deg": None,
+                    "edge_truncation": self.check_edge_proximity(fbox, img_w, img_h),
+                    "bbox_xyxy": [round(v, 1) for v in fbox],
+                    "slam_pin_2d": {
+                        "cx": cx,
+                        "cy": cy,
+                        "norm_u": round(cx / img_w, 4),
+                        "norm_v": round(cy / img_h, 4),
+                    },
+                }
+            )
+            if save_output:
+                self._draw_detection_box(
+                    annotated, fbox, f"{label_text} ({fconf:.0%})", (cx, cy), (0, 0, 255)
                 )
 
         # 4. ADIM: Hayvan Tespitleri (Kedi, Köpek, Kuş)
