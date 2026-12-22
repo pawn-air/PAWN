@@ -40,7 +40,8 @@ def generate_launch_description():
             DeclareLaunchArgument("drone_id", default_value="1"),
             DeclareLaunchArgument("gcs_url", default_value=default_url),
             DeclareLaunchArgument("gcs_drone_id", default_value=""),
-            DeclareLaunchArgument("auto_connect", default_value="true"),
+            # off: only a human presses Connect in the GCS; true = the bridge presses it (and retries)
+            DeclareLaunchArgument("auto_connect", default_value="false"),
             OpaqueFunction(function=_build_nodes),
         ]
     )

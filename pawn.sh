@@ -6,8 +6,10 @@
 #                                 replay a recording, no GCS (name from pawn_ws/src/pawn_gcs/recordings or a path)
 #   ./pawn.sh cloud [session] [flight]
 #                                 dense coloured point cloud of a recording, opened in Rerun. Default: the newest
-#                                 recording and its last flight; no flight in it (carried by hand): fixed scale
+#                                 recording and its last flight the video covers; none (carried by hand): fixed scale
 #                                 (PAWN_FIXED_SCALE, default 2 m per SLAM unit). Kept in ~/pawn_clouds/<name>/.
+#   ./pawn.sh vision [session]    run the vision modules over a recording's video.mp4, shown in a window while it
+#                                 runs (q stops early), written to <session>/vision.mp4. Default: the newest recording.
 #
 # Options (before the mode):  --no-build   skip colcon build
 #                             --no-rviz    no RViz window
@@ -41,7 +43,7 @@ while [[ "${1:-}" == --* ]]; do
     --no-build) BUILD=0 ;;
     --no-rviz) RVIZ=false ;;
     --redo) REDO=1 ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see ./pawn.sh --help)" ;;
   esac
   shift
@@ -61,8 +63,12 @@ case "${1:-}" in
     [[ -n "${1:-}" && ! "${1}" =~ ^[0-9]+$ ]] && { SESSION="${1%/}"; shift; }
     [[ "${1:-}" =~ ^[0-9]+$ ]] && { FLIGHT="$1"; shift; }
     [ $# -eq 0 ] || die "usage: ./pawn.sh cloud [session] [flight]" ;;
+  vision)
+    MODE=vision; shift
+    [[ -n "${1:-}" ]] && { SESSION="${1%/}"; shift; }
+    [ $# -eq 0 ] || die "usage: ./pawn.sh vision [session]" ;;
   ""|*:=*) ;;
-  *) die "unknown mode '$1' (real | replay <session> [flight] | cloud [session] [flight])" ;;
+  *) die "unknown mode '$1' (real | replay <session> [flight] | cloud [session] [flight] | vision [session])" ;;
 esac
 for a in "$@"; do [[ "$a" == *:=* ]] || die "unexpected argument '$a' (expected key:=value)"; done
 
@@ -70,7 +76,7 @@ for a in "$@"; do [[ "$a" == *:=* ]] || die "unexpected argument '$a' (expected 
 [ -f /opt/ros/jazzy/setup.bash ] || die "/opt/ros/jazzy/setup.bash not found"
 set +u; source /opt/ros/jazzy/setup.bash
 PAWN_DEPS="${PAWN_DEPS:-$HOME/pawn_deps}"
-[ -x "$PAWN_DEPS/bin/pawn_orbslam3" ] || die "ORB-SLAM3 driver missing in $PAWN_DEPS. Build it once: $WS/src/pawn_slam/scripts/build_orbslam3.sh"
+[ "$MODE" = vision ] || [ -x "$PAWN_DEPS/bin/pawn_orbslam3" ] || die "ORB-SLAM3 driver missing in $PAWN_DEPS. Build it once: $WS/src/pawn_slam/scripts/build_orbslam3.sh"
 export PAWN_DEPS
 
 # --- build -----------------------------------------------------------------
@@ -82,7 +88,7 @@ fi
 source "$WS/install/setup.bash"
 
 # --- session path ----------------------------------------------------------
-if [ "$MODE" = cloud ] && [ -z "$SESSION" ]; then
+if { [ "$MODE" = cloud ] || [ "$MODE" = vision ]; } && [ -z "$SESSION" ]; then
   # the newest recording with a video, by its start time in meta.json
   SESSION="$(python3 - "$RECORDINGS" <<'EOF'
 import json, sys
@@ -98,10 +104,54 @@ EOF
 )"
   [ -n "$SESSION" ] || die "no recording with a video in $RECORDINGS"
 fi
-if [ "$MODE" = replay ] || [ "$MODE" = cloud ]; then
+if [ "$MODE" != real ]; then
   if [ -d "$SESSION" ]; then SESSION="$(cd "$SESSION" && pwd)"
   elif [ -d "$RECORDINGS/$SESSION" ]; then SESSION="$RECORDINGS/$SESSION"
   else die "session '$SESSION' not found. Available:\n$(ls "$RECORDINGS")"; fi
+fi
+
+# --- vision environment ----------------------------------------------------
+# vision_env sets VISION=true when the ROS Python has torch + ultralytics and the weights are there; otherwise
+# it says why not (the GCS HUD then waits forever). torch + ultralytics may live in a venv made with
+# --system-site-packages (apt OpenCV and numpy 1.x stay): its site-packages go on ROS_PYTHONPATH, used only for
+# the ROS launch and vision, so the GCS keeps its own packages.
+VISION=false
+VISION_WEIGHTS="$WS/src/pawn_vision/weights"
+VISION_VENV="${PAWN_VISION_VENV:-$HOME/.venvs/pawn-vision}"
+ROS_PYTHONPATH="$PYTHONPATH"
+for site in "$VISION_VENV"/lib/python3*/site-packages; do
+  [ -d "$site" ] && ROS_PYTHONPATH="$site${PYTHONPATH:+:$PYTHONPATH}"
+done
+vision_env() {
+  if PYTHONPATH="$ROS_PYTHONPATH" python3 -c "import torch, ultralytics" >/dev/null 2>&1; then
+    mkdir -p "$WS/log"
+    if bash "$VISION_WEIGHTS/download_weights.sh" >"$WS/log/vision_weights.log" 2>&1; then
+      VISION=true
+      export PAWN_VISION_WEIGHTS="$VISION_WEIGHTS"
+    else
+      say "vision OFF: model weights could not be fetched, see $WS/log/vision_weights.log"
+    fi
+  else
+    say "vision OFF: no torch/ultralytics in python3 or $VISION_VENV"
+  fi
+}
+
+video_readable() {   # the session's video.mp4 can be decoded (not still being recorded)
+  python3 - "$SESSION/video.mp4" <<'EOF' || die "$(basename "$SESSION"): video.mp4 cannot be read yet. Still recording? Stop REC in the GCS first."
+import sys, cv2
+c = cv2.VideoCapture(sys.argv[1])
+sys.exit(0 if c.isOpened() and c.get(cv2.CAP_PROP_FRAME_COUNT) > 0 else 1)
+EOF
+}
+
+# --- vision: a recording's video through the vision modules -----------------
+if [ "$MODE" = vision ]; then
+  video_readable
+  vision_env
+  [ "$VISION" = true ] || die "vision cannot run (see above)"
+  OUT="$SESSION/vision.mp4"
+  say "vision -> $OUT  (window: q stops early)"
+  PYTHONPATH="$ROS_PYTHONPATH" exec python3 -m pawn_vision.sar_video_pipeline --source "$SESSION/video.mp4" --output "$OUT" --display
 fi
 
 # --- cloud: densify + Rerun ------------------------------------------------
@@ -110,22 +160,34 @@ if [ "$MODE" = cloud ]; then
   [ -x "$RERUN" ] || die "Rerun not found at $RERUN (set PAWN_RERUN)"
   VIZ_PY="${PAWN_VIZ_PYTHON:-$(dirname "$RERUN")/python}"   # the Python with the rerun-sdk
   NAME="$(basename "$SESSION")"
-  python3 - "$SESSION/video.mp4" <<'EOF' || die "$NAME: video.mp4 cannot be read yet. Still recording? Stop REC in the GCS first."
-import sys, cv2
-c = cv2.VideoCapture(sys.argv[1])
-sys.exit(0 if c.isOpened() and c.get(cv2.CAP_PROP_FRAME_COUNT) > 0 else 1)
+  video_readable
+  # flights (motor-on spans) and those the video covers (>= 30 frames): the video may start after a flight or
+  # stop before the next one, and a flight without frames has nothing to densify ("no images")
+  read -r FLIGHTS VIDEO_FLIGHTS < <(python3 - "$SESSION" <<'EOF'
+import sys
+from pawn_slam.offline.session import Session
+s = Session(sys.argv[1])
+fl, ft = s.flights(), s.frame_t
+with_video = [k for k, f in enumerate(fl, 1) if ((ft >= f.t_start) & (ft <= f.t_end)).sum() >= 30]
+print(len(fl), ",".join(map(str, with_video)) or "-")
 EOF
-  FLIGHTS="$(python3 -c 'import sys; from pawn_slam.offline.session import Session; print(len(Session(sys.argv[1]).flights()))' "$SESSION")"
+) || die "$NAME: cannot read the session"
+  LAST_VIDEO="${VIDEO_FLIGHTS##*,}"
   if [ -n "$FLIGHT" ]; then
     [ "$FLIGHT" -ge 1 ] && [ "$FLIGHT" -le "$FLIGHTS" ] || die "$NAME has $FLIGHTS flight(s), not $FLIGHT"
+    [[ ",$VIDEO_FLIGHTS," == *",$FLIGHT,"* ]] || die "$NAME flight $FLIGHT has no video (flights with video: $VIDEO_FLIGHTS)"
     DENSE_ARGS=(--flight "$FLIGHT"); OUT="$HOME/pawn_clouds/${NAME}_flight$FLIGHT"
-  elif [ "$FLIGHTS" -gt 0 ]; then
-    DENSE_ARGS=(--flight "$FLIGHTS"); OUT="$HOME/pawn_clouds/${NAME}_flight$FLIGHTS"
-    [ "$FLIGHTS" -gt 1 ] && say "$NAME: $FLIGHTS flights, taking the last one (./pawn.sh cloud $NAME <n> for another)"
+  elif [ "$LAST_VIDEO" != "-" ]; then
+    DENSE_ARGS=(--flight "$LAST_VIDEO"); OUT="$HOME/pawn_clouds/${NAME}_flight$LAST_VIDEO"
+    [ "$FLIGHTS" -gt 1 ] && say "$NAME: $FLIGHTS flights, video in flight(s) $VIDEO_FLIGHTS: taking flight $LAST_VIDEO (./pawn.sh cloud $NAME <n> for another)"
   else
     SCALE="${PAWN_FIXED_SCALE:-2}"
     DENSE_ARGS=(--fixed-scale "$SCALE"); OUT="$HOME/pawn_clouds/${NAME}_hand"
-    say "$NAME: no flight in it (carried by hand?): fixed scale, 1 SLAM unit = $SCALE m"
+    if [ "$FLIGHTS" -gt 0 ]; then
+      say "$NAME: $FLIGHTS flight(s), none during the video (carried by hand?): fixed scale, 1 SLAM unit = $SCALE m"
+    else
+      say "$NAME: no flight in it (carried by hand?): fixed scale, 1 SLAM unit = $SCALE m"
+    fi
   fi
   if [ "$REDO" = 1 ] || [ ! -f "$OUT/dense.ply" ] || [ ! -f "$OUT/path.tum" ] || [ "$SESSION/video.mp4" -nt "$OUT/dense.ply" ]; then
     say "densify -> $OUT  (a minute or two)"
@@ -169,30 +231,7 @@ if [ "$MODE" != replay ]; then
 fi
 
 # --- ROS stack -------------------------------------------------------------
-# --- vision ----------------------------------------------------------------
-# On when the ROS Python has torch + ultralytics; otherwise off with a hint (GCS HUD then waits forever).
-# torch + ultralytics may live in a venv made with --system-site-packages (apt OpenCV and numpy 1.x stay):
-# its site-packages go on PYTHONPATH of the ROS launch only, so the GCS keeps its own packages.
-VISION=false
-VISION_WEIGHTS="$WS/src/pawn_vision/weights"
-VISION_VENV="${PAWN_VISION_VENV:-$HOME/.venvs/pawn-vision}"
-ROS_PYTHONPATH="$PYTHONPATH"
-for site in "$VISION_VENV"/lib/python3*/site-packages; do
-  [ -d "$site" ] && ROS_PYTHONPATH="$site${PYTHONPATH:+:$PYTHONPATH}"
-done
-if [[ " $* " == *" enable_vision:=false "* ]]; then
-  :
-elif PYTHONPATH="$ROS_PYTHONPATH" python3 -c "import torch, ultralytics" >/dev/null 2>&1; then
-  mkdir -p "$WS/log"
-  if bash "$VISION_WEIGHTS/download_weights.sh" >"$WS/log/vision_weights.log" 2>&1; then
-    VISION=true
-    export PAWN_VISION_WEIGHTS="$VISION_WEIGHTS"
-  else
-    say "vision OFF: model weights could not be fetched, see $WS/log/vision_weights.log"
-  fi
-else
-  say "vision OFF: no torch/ultralytics in python3 or $VISION_VENV"
-fi
+[[ " $* " == *" enable_vision:=false "* ]] || vision_env
 [ "$VISION" = true ] && say "vision ON (weights: $VISION_WEIGHTS)"
 
 LAUNCH_ARGS=(rviz:="$RVIZ" enable_vision:="$VISION" gcs_url:="$GCS_URL")

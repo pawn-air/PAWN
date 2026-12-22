@@ -2,7 +2,7 @@
 
 Minimal web ground control station for the **DJI Tello** (PAWN, Bilkent CS491). One Python process talks to the drone(s) over UDP and serves a browser UI, on Windows, macOS and Linux.
 
-It does three things: shows the video, lets a human fly with the keyboard, and shows/logs everything the drone sends. **The GCS never flies on its own** — no auto-land, no takeoff checks, no geofence, no autonomy. The menu keeps empty slots (Map, Mission, Vision, Autonomy) for modules to be added later.
+It does three things: shows the video, lets a human fly with the keyboard, and shows/logs everything the drone sends. **The GCS never flies on its own** — no auto-land, no takeoff checks, no geofence, no autonomy. The Mission tab holds a drag & drop list of SDK commands that is sent one step after another only when you press Run, and stops on any pilot input. The menu keeps empty slots (Map, Vision, Autonomy) for modules to be added later.
 
 | Area | What there is |
 |---|---|

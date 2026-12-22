@@ -1,6 +1,26 @@
 # Changelog
 
 ## Unreleased
+* New: Mission tab — drag & drop list of Tello SDK commands (takeoff, land, moves, turns, flip, speed, wait, any
+  SDK text). Sent only when Run is pressed, one step after the drone's reply to the last, from the browser
+  (a closed tab sends nothing more). Stick input, Takeoff / Hover / Land / Emergency, a console command,
+  another drone selected, a lost link, a hidden tab or a refused step stops it; `rc` is not allowed in the list.
+* New: rename a recording in Flight review. The session folder in `recordings/` is renamed on disk (files inside
+  keep their names); refused while the session is still being written (open log, or its video being saved), for
+  a name already taken, and for names that are not plain letters / digits / space / `. _ - ( ) +`.
+* New: "☁ Cloud + Vision" in Flight review runs, for that recording, `pawn.sh --no-build cloud <session>` (dense
+  point cloud, opened in Rerun) and the new `pawn.sh --no-build vision <session>` (the vision modules over
+  `video.mp4`, shown in a window, written to `vision.mp4` in the session folder). Both are processes of their
+  own, outside the GCS's virtualenv; their output goes to `cloud.log` / `vision.log` in the session folder and
+  their state (running / done / failed) shows in Flight review. Refused while the session is still recorded;
+  rename is refused while they run. Separate "☁ Cloud" and "▶ Vision" buttons, and a flight picker for the cloud
+  (the session's flights with their video frames, from pawn_slam's Session; flights without video can't be
+  picked). Each flight's cloud is a job of its own (`cloud_flight<n>.log`), so two can be open side by side.
+* Flight review lists sessions newest first by their recorded start time instead of by folder name, so a
+  renamed session keeps its place.
+* `pawn.sh cloud` takes the last flight the video covers (was: the last flight, which failed with "no images"
+  when the video had stopped before it); none → hand-carried fixed scale; a chosen flight without video is refused.
+* New: the stick circles can be dragged with the mouse or touch (spring back on release, added to the keys).
 * Fix: Ctrl+C did not stop the server while a browser tab was open and no video frames were arriving (drone
   off, link lost, `streamoff`): the video WebSocket never noticed the close, so the server waited forever and
   a second Ctrl+C killed it without closing the recording (no `end` in `meta.json`, tail of `udp.log` lost,

@@ -173,9 +173,51 @@ def create_app(cfg: AppConfig) -> FastAPI:
         return {"ok": True, "drone": drone, "action": action}
 
     # ------------------------------------------------------------- recordings
+    def recorder_busy(p: Path) -> bool:   # still written by a recorder (open log, video being saved)
+        return any(n.recorder and n.recorder.uses(p) for n in gcs.nodes.values())
+
     @api.get("/api/recordings")
     def recordings():
-        return gcs.sessions.list()
+        out = gcs.sessions.list()
+        for s in out:
+            s["jobs"] = gcs.jobs.status(gcs.sessions.path(s["id"]))
+        return out
+
+    @api.get("/api/recordings/{sid}/flights")
+    def recording_flights(sid: str):
+        """Flights (motor-on spans) and how many video frames each has, as pawn.sh cloud sees them."""
+        try:
+            p = gcs.sessions.path(sid)
+        except ValueError:
+            raise HTTPException(400, "bad path")
+        if not (p / "telemetry.csv").is_file():
+            raise HTTPException(404, "no such session")
+        try:
+            return gcs.jobs.flights(p)
+        except Exception as e:
+            raise HTTPException(500, f"flight list failed: {e}")
+
+    @api.post("/api/recordings/{sid}/process")
+    def recording_process(sid: str, body: dict = Body(default={})):
+        """Run ``pawn.sh cloud`` (point cloud in Rerun) and ``pawn.sh vision`` (vision.mp4, shown in a window)."""
+        try:
+            p = gcs.sessions.path(sid)
+        except ValueError:
+            raise HTTPException(400, "bad path")
+        if not p.is_dir():
+            raise HTTPException(404, "no such session")
+        if not (p / "video.mp4").is_file():
+            raise HTTPException(400, "this session has no video.mp4")
+        if recorder_busy(p):
+            raise HTTPException(409, "this session is still being recorded — stop the log / wait for the video to be saved")
+        try:
+            flight = body.get("flight")
+            return {"ok": True, "jobs": gcs.jobs.start(p, tuple(body.get("what") or ("cloud", "vision")),
+                                                       None if flight in (None, "", "auto") else flight)}
+        except FileNotFoundError as e:
+            raise HTTPException(500, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     @api.get("/api/recordings/{sid}/{file:path}")
     def recording_file(sid: str, file: str):
@@ -186,6 +228,25 @@ def create_app(cfg: AppConfig) -> FastAPI:
         if not p.is_file():
             raise HTTPException(404, "not found")
         return FileResponse(p)
+
+    @api.post("/api/recordings/{sid}/rename")
+    def recording_rename(sid: str, body: dict = Body(...)):
+        busy = lambda p: recorder_busy(p) or gcs.jobs.uses(p)
+        try:
+            new = gcs.sessions.rename(sid, str(body.get("name", "")), busy)
+        except ValueError as e:
+            raise HTTPException(400, f"bad name: {e}")
+        except FileNotFoundError:
+            raise HTTPException(404, "no such session")
+        except FileExistsError:
+            raise HTTPException(409, "a session with that name already exists")
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+        except OSError as e:
+            raise HTTPException(500, f"rename failed: {e}")
+        if new != sid:
+            gcs.bus.event(f"Recording renamed: {sid} → {new}", "info", src="recorder")
+        return {"ok": True, "id": new}
 
     @api.delete("/api/recordings/{sid}")
     def recording_delete(sid: str):

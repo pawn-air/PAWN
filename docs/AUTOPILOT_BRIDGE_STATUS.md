@@ -18,7 +18,7 @@
 * **ROS 2 Düğümü & Launch (`bridge_node.py`, `launch/gcs_bridge.launch.py`):**
   * Yayınlar: `camera/image_raw` (`sensor_msgs/Image`, `bgr8`), `imu/data_raw` (`sensor_msgs/Imu`), `gcs/battery` (`std_msgs/Float32`), `gcs/state_json` (`std_msgs/String`).
   * Dinler: `autopilot/cmd_vel` (`geometry_msgs/Twist`), `autopilot/command` (`std_msgs/String`).
-  * Başlangıçta `auto_connect` retry döngüsü ve `PAWN_GCS_URL` + `drone_id` parametreleriyle Doğa'nın `compose.bridge.yaml` / `pawn_bringup` yapısına doğrudan uyumlu.
+  * `auto_connect` (varsayılan kapalı: GCS'de Connect'e sadece insan basar; `true` olunca köprü bağlanana kadar dener) ve `PAWN_GCS_URL` + `drone_id` parametreleriyle Doğa'nın `compose.bridge.yaml` / `pawn_bringup` yapısına doğrudan uyumlu.
 
 ### `pawn_ws/src/pawn_autopilot` (Otonom Keşif + Engel/Tehlike Kaçınma + RTH)
 * **Veri Modelleri (`models.py`):** REP-103 FLU tipleri (`Vec3`, `Pose3D`, `Frontier`, `HazardZone`, `ControlCommand`, `AutopilotMode`).

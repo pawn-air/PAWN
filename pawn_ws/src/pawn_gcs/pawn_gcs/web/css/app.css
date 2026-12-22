@@ -268,3 +268,33 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--panel2); bord
 .map-stage { flex: 1; min-height: 140px; background: #0f1115; border: 1px solid var(--line); border-radius: var(--r);
   overflow: hidden; position: relative; }
 .map-canvas { width: 100%; height: 100%; display: block; }
+
+/* ---------- mission (drag & drop command list) ---------- */
+.ms-bar { margin-bottom: 6px; align-items: center; }
+.ms-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-grid { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 12px; align-items: start; }
+.ms-palette { display: flex; flex-wrap: wrap; gap: 4px; }
+.ms-palette.locked { opacity: .45; pointer-events: none; }
+.ms-op { font-family: var(--mono); font-size: 12px; padding: 3px 9px; border: 1px solid var(--line2); border-radius: 6px;
+  background: var(--panel2); cursor: grab; user-select: none; }
+.ms-op:hover { border-color: #5b6374; background: var(--panel3); }
+.ms-list { min-height: 120px; border: 1px dashed var(--line2); border-radius: var(--r); padding: 4px; display: flex; flex-direction: column; gap: 3px; }
+.ms-list.drop-empty { border-color: var(--text2); }
+.ms-empty { display: grid; place-items: center; min-height: 110px; }
+.ms-step { display: flex; align-items: center; gap: 8px; padding: 3px 6px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; position: relative; }
+.ms-step.drop-before::before, .ms-step.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--text); }
+.ms-step.drop-before::before { top: -3px; }
+.ms-step.drop-after::after { bottom: -3px; }
+.ms-step.dragging { opacity: .4; }
+.ms-step.bad { border-color: var(--warn); }
+.ms-step.run { border-color: var(--text); background: var(--panel3); }
+.ms-step.ok .ms-res { color: var(--ok); }
+.ms-step.fail { border-color: var(--danger); }
+.ms-step.fail .ms-res { color: var(--danger); }
+.ms-handle { cursor: grab; color: var(--muted); user-select: none; letter-spacing: -2px; padding: 0 2px; }
+.ms-idx { width: 2ch; text-align: right; }
+.ms-name { min-width: 7ch; }
+.ms-num { width: 72px; }
+.ms-res { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.ms-note { margin-top: 8px; }

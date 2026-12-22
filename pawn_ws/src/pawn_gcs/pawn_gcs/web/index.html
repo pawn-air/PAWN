@@ -96,7 +96,7 @@
     <div class="tabpanes">
       <!-- Empty module slots: put the UI in web/js/tabs/<name>.js and import it in main.js (see docs/ARCHITECTURE.md) -->
       <div class="pane" id="pane-map"><div class="empty">Map — empty</div></div>
-      <div class="pane" id="pane-mission"><div class="empty">Mission — empty</div></div>
+      <div class="pane" id="pane-mission"></div>
       <div class="pane" id="pane-vision"><div class="empty">Vision — empty</div></div>
       <div class="pane" id="pane-autonomy"><div class="empty">Autonomy — empty. The GCS never flies on its own.</div></div>
 
@@ -109,6 +109,7 @@
           <li>While the motors are off: no <code>rc</code>; <code>command</code> after 5 s without traffic (keeps SDK mode, not logged).</li>
           <li>Sticks fall back to <code>0</code> when no key input arrives for the dead-man time (closed tab, lost Wi-Fi to the laptop).</li>
           <li><code>command</code>, <code>streamon</code>, <code>sdk?</code>, <code>sn?</code>, <code>wifi?</code> once, when Connect is pressed.</li>
+          <li>Mission tab, only after you press Run: the list's commands one after another, each after the drone's reply to the last. Any stick input, flight button, console command, drone switch, lost link or refused step stops it.</li>
         </ul>
         <div class="small muted">Nothing else: no automatic landing, no takeoff checks, no geofence. The drone's own firmware may still land or refuse commands — its replies appear in the log exactly as received.</div>
       </div>

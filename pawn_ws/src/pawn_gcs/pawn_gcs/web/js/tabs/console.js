@@ -1,5 +1,5 @@
 // SDK console: raw command entry with history, completion and inline reference.
-import { $, api, on, h, hhmmss, selId, store } from '../core.js';
+import { $, api, on, emit, h, hhmmss, selId, store } from '../core.js';
 
 export const SDK = [
   ['command', 'enter SDK mode'], ['takeoff', 'auto takeoff'], ['land', 'auto land'], ['emergency', 'stop motors immediately'],
@@ -29,6 +29,7 @@ async function send() {
   if (!text) return;
   hist.unshift(text); hi = -1;
   $('#conIn').value = '';
+  emit('pilot-override', 'console command');
   if (text.startsWith('rc ')) line('err', 'note: rc typed here is not limited by the stick limit / dead-man');
   try { await api(`/drones/${selId()}/command`, { text, source: 'console' }); }
   catch (e) { line('err', `! ${e.message}`); }

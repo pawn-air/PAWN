@@ -11,6 +11,7 @@ import './tabs/settings.js';
 import './tabs/vision.js';
 import './tabs/autonomy.js';
 import './tabs/map.js';
+import './tabs/mission.js';
 
 store.rosState ||= {};
 

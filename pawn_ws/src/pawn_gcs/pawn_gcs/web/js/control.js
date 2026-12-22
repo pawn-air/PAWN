@@ -1,7 +1,7 @@
 // Pilot input: keyboard (Mode 2), mouse/touch drag on the stick circles, and the flight buttons.
 // Sticks are streamed to the GCS at 20 Hz; the GCS clamps them to safety.stick_max, forwards them as
 // `rc` packets and zeroes them itself when the stream stops (dead-man), so a closed tab means hover.
-import { $, api, store, sel, selId, sendCmd, toast, wsSend, select, on, h } from './core.js';
+import { $, api, store, sel, selId, sendCmd, toast, wsSend, select, on, emit, h } from './core.js';
 
 const keys = new Set();
 let lastNonZero = 0;
@@ -11,11 +11,13 @@ const stickMax = () => Number(store.settings.safety?.stick_max ?? 60);
 const typing = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && document.activeElement.type !== 'checkbox';
 
 // -------------------------------------------------------------- actions
+// 'pilot-override' / 'pilot-input': the pilot took over, so a running Mission list stops (tabs/mission.js)
 export const actions = {
-  takeoff: () => sendCmd('takeoff'),
-  land: () => sendCmd('land'),
-  hover: () => api(`/drones/${selId()}/hover`, {}).catch(e => toast(e.message, 'error')),
+  takeoff: () => { emit('pilot-override', 'Takeoff pressed'); return sendCmd('takeoff'); },
+  land: () => { emit('pilot-override', 'Land pressed'); return sendCmd('land'); },
+  hover: () => { emit('pilot-override', 'Hover pressed'); return api(`/drones/${selId()}/hover`, {}).catch(e => toast(e.message, 'error')); },
   emergency: async () => {
+    emit('pilot-override', 'EMERGENCY');
     // always to ALL drones: an emergency is never about only one aircraft in tandem flight
     await Promise.all(Object.keys(store.drones).map(id => api(`/drones/${id}/emergency`, {}).catch(() => {})));
     toast('EMERGENCY sent', 'error', 6000);
@@ -136,6 +138,6 @@ setInterval(() => {
   showInput(v);
   if (!id || !armed()) return;
   const nz = v.some(x => x !== 0);
-  if (nz) lastNonZero = performance.now();
+  if (nz) { lastNonZero = performance.now(); emit('pilot-input'); }
   if (nz || performance.now() - lastNonZero < 300) wsSend({ type: 'sticks', drone: id, v });
 }, 50);

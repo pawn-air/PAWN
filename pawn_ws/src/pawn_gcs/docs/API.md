@@ -16,7 +16,7 @@ Interactive OpenAPI docs: **http://127.0.0.1:8080/docs**.
 | GET | `/api/drones/{id}/frame.jpg` | latest video frame |
 | POST | `/api/drones/{id}/snapshot` | save JPEG into the session |
 | POST | `/api/drones/{id}/record` | `{"what": "video"|"log", "on": true}` |
-| GET | `/api/recordings` · `/api/recordings/{session}/{file}` · DELETE `/api/recordings/{session}` | sessions |
+| GET | `/api/recordings` · `/api/recordings/{session}/{file}` · DELETE `/api/recordings/{session}` · POST `/api/recordings/{session}/rename` `{"name"}` · GET `/api/recordings/{session}/flights` · POST `/api/recordings/{session}/process` `{"what": ["cloud", "vision"], "flight": n}` (both optional; flight is for cloud, default the last flight with video) | sessions (list newest first by start time; rename moves the folder, 409 while it is still recorded or the name is taken) |
 | GET/POST | `/api/settings` · POST `/api/settings/reset` | partial updates are merged; unknown keys are ignored |
 
 ## WebSocket `/ws`

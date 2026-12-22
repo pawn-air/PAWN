@@ -19,13 +19,14 @@ import csv
 import json
 import logging
 import queue
+import re
 import shutil
 import threading
 import time
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 import cv2
 
@@ -132,6 +133,7 @@ class Recorder:
         self._meta: dict = {}
         self._lock = threading.Lock()
         self._finishers: list[threading.Thread] = []
+        self._finishing: set[Path] = set()  # session folders whose video file is still being finalised
         self._was_connected = False
         self._stop_on_landing = False   # set by a takeoff: this recording ends when the motors stop
         self._motors_seen = False       # the motors ran since that takeoff
@@ -204,11 +206,13 @@ class Recorder:
         vw, self._vw = self._vw, None
         if vw:
             vw.q.put(None)
+            self._finishing.add(vw.path.parent)
             self._pub()
 
             def _finish():  # flush the encoder off the event loop
                 vw.join(timeout=30)
                 self._save_video_meta(vw)
+                self._finishing.discard(vw.path.parent)
                 self.node.bus.event(f"Video saved ({vw.frames} frames, {vw.dropped} dropped)", "success",
                                     self.node.id, src="recorder")
                 self._pub()
@@ -256,6 +260,13 @@ class Recorder:
             self._stop_on_landing = False
             self.node.bus.event("Landed: recording stopped", "info", self.node.id, src="recorder")
             self.stop_log()
+
+    def uses(self, folder: Path) -> bool:
+        """True while this recorder still writes into ``folder`` (open log, or a video being finalised)."""
+        folder = folder.resolve()
+        vw = self._vw
+        return any(p is not None and p.resolve() == folder
+                   for p in (self.session, vw.path.parent if vw else None, *self._finishing))
 
     def flush(self, timeout: float = 30) -> None:
         """Wait for pending video files to be finalised (called on shutdown)."""
@@ -328,6 +339,11 @@ class Recorder:
                 vw.dropped += 1
 
 
+# a session folder name: letters (any script), digits, space, . _ - ( ) +; no path parts, no leading dot
+SESSION_NAME = re.compile(r"[^\W_][\w .()+-]{0,119}")
+RESERVED = ("snapshots", "_exports")
+
+
 class SessionIndex:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -335,7 +351,7 @@ class SessionIndex:
 
     def list(self) -> list[dict]:
         out = []
-        for p in sorted(self.root.iterdir(), reverse=True):
+        for p in self.root.iterdir():
             if not p.is_dir() or p.name in ("snapshots", "_exports"):
                 continue
             meta = {}
@@ -348,7 +364,11 @@ class SessionIndex:
             snaps = sorted(f.name for f in (p / "snapshots").glob("*.jpg")) if (p / "snapshots").exists() else []
             size = sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
             out.append({"id": p.name, "meta": meta, "files": files, "snapshots": snaps, "size": size,
-                        "open": "end" not in meta})
+                        "open": "end" not in meta, "_t": meta.get("start") or p.stat().st_mtime})
+        # newest first by recording start, not by folder name: a renamed session keeps its place
+        out.sort(key=lambda s: (s["_t"], s["id"]), reverse=True)
+        for s in out:
+            del s["_t"]
         return out
 
     def path(self, session: str, file: str | None = None) -> Path:
@@ -359,6 +379,26 @@ class SessionIndex:
         if not p.resolve().is_relative_to(self.root.resolve()):
             raise ValueError("bad path")
         return p
+
+    def rename(self, session: str, new_name: str, busy: Callable[[Path], bool] = lambda p: False) -> str:
+        """Rename the session's folder (the files inside keep their names). Returns the new id.
+        ValueError: bad name · FileNotFoundError: no such session · FileExistsError: name taken ·
+        RuntimeError: still being recorded."""
+        new = " ".join(str(new_name).split())
+        if not SESSION_NAME.fullmatch(new) or new.endswith(".") or new.lower() in RESERVED:
+            raise ValueError("use letters, digits, space and . _ - ( ) + (max 120, starting with a letter or digit)")
+        src = self.path(session)
+        if session in RESERVED or not src.is_dir():
+            raise FileNotFoundError(session)
+        if new == src.name:
+            return new
+        dst = self.path(new)
+        if dst.exists() and not (dst.resolve() == src.resolve()):   # a case-only rename on a case-insensitive disk is fine
+            raise FileExistsError(new)
+        if busy(src):
+            raise RuntimeError("this session is in use: still being recorded, or cloud / vision still running on it")
+        src.rename(dst)
+        return new
 
     def delete(self, session: str) -> None:
         p = self.path(session)

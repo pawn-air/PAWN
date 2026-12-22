@@ -15,6 +15,7 @@
 | Video | `core/video.py` | PyAV H.264 decoder thread → `FrameStore` (latest frame only), optional raw UDP relay |
 | Drone node | `core/node.py` – `DroneNode` | One per drone: connect/stream, pilot sticks (clamped, dead-man), rc loop + keepalive, link status |
 | Recording | `core/recorder.py` | Session folders: raw telemetry CSV, events JSONL, MP4, snapshots |
+| Offline jobs | `core/jobs.py` | Flight review's Cloud + Vision: `pawn.sh --no-build cloud <session>` and `... vision <session>` as processes of their own, output in the session's `cloud.log` / `vision.log` |
 | Bus | `core/bus.py` | Thread-safe pub/sub; the WebSocket forwards every topic to the browser |
 | API | `server.py`, `app.py` | FastAPI REST + WebSockets, static UI, wiring |
 | UI | `web/` | Vanilla ES modules: `core.js` (WS/REST/store), `video.js`, `control.js` (keyboard), `main.js` (shell, state table, log), `tabs/*.js` |
@@ -43,7 +44,7 @@ Only a human commands the drone:
 
 ## Adding a module
 
-The Map, Mission, Vision and Autonomy tabs are empty slots.
+The Map, Vision and Autonomy tabs are empty slots. Mission (`tabs/mission.js`) is a drag & drop command list: Run sends it from the browser through `POST /command`, one step after the drone's reply to the last, and any pilot action (`pilot-input` / `pilot-override` events from `control.js` and the console) stops it.
 
 **UI** — create `web/js/tabs/<name>.js`, render into `#pane-<name>` (replace the `.empty` placeholder), and add `import './tabs/<name>.js';` in `main.js`:
 

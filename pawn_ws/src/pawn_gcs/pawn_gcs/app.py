@@ -13,8 +13,9 @@ from collections import deque
 
 import cv2
 
-from .config import AppConfig, Settings
+from .config import ROOT, AppConfig, Settings
 from .core.bus import EventBus
+from .core.jobs import OfflineJobs
 from .core.node import DroneNode
 from .core.recorder import Recorder, SessionIndex
 from .core.ros_feedback import RosFeedbackStore
@@ -29,6 +30,7 @@ class GcsApp:
         self.bus = EventBus()
         self.settings = Settings(cfg.data_dir / "settings.json")
         self.sessions = SessionIndex(cfg.recordings_dir)
+        self.jobs = OfflineJobs(ROOT, self.bus.publish, lambda msg, level: self.bus.event(msg, level, src="jobs"))
         self.nodes: dict[str, DroneNode] = {}
         self.clients = 0
         self.events: deque = deque(maxlen=2000)   # everything the log panel shows, for late joiners
