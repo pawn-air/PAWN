@@ -19,7 +19,7 @@ PAWN SAR VISION V2 — ZAMANSAL TAKİPÇİ, GÜVEN PUANI (TRUST SCORE) VE AKTİF
 3. Kutu Koordinatı Yumuşatma (EMA Smoothing) & Durum İstikrarı (Majority Voting):
    - Bounding box titremesini üstel hareketli ortalama ile sönümler.
 4. Otonom Aktif Algılama (Active Perception / Next-Best-View Manevra Üreteci):
-   - Kadraj sınırından kırpılmış (`KADRAJ_KIRPILMASI_BELIRSIZ`) veya belirsiz/kısmi
+   - Kadraj sınırından kırpılmış (`CUT_OFF_AT_EDGE`) veya belirsiz/kısmi
      görünümlü kazazedelerde otonom uçuş kontrolcüsüne (`/pawn/active_inspection_goal`)
      geri çekilme + gimbal eğme (`STEP_BACK_AND_TILT`) veya 30° yörünge (`ORBIT_ARC_30_DEG`)
      görev mesajı üretir.
@@ -308,7 +308,7 @@ class TemporalTracker:
             norm_u = float(pin.get("norm_u", 0.5))
             norm_v = float(pin.get("norm_v", 0.5))
 
-            if status == "KADRAJ_KIRPILMASI_BELIRSIZ" or edge_info.get("is_edge_truncated", False):
+            if status == "CUT_OFF_AT_EDGE" or edge_info.get("is_edge_truncated", False):
                 edges = edge_info.get("truncated_edges", [])
                 pitch_deg = -15.0 if "bottom" in edges else (12.0 if "top" in edges else -8.0)
                 dy = round((0.5 - norm_u) * 0.7, 2)
@@ -323,12 +323,12 @@ class TemporalTracker:
                         "delta_gimbal_pitch_deg": pitch_deg,
                         "uncertainty_score": round(1.0 - tr.trust_score, 2),
                         "reason": (
-                            f"Kazazede #{tr.track_id} kadraj sinirindan kirpilmis ({','.join(edges) or 'kenar'}). "
-                            f"Tam vucut teyidi icin 0.8m geri cekil ve kamerayi {pitch_deg:.0f} derece eg."
+                            f"Person #{tr.track_id} cut off ({', '.join(edges) or 'edge'}): "
+                            f"back up 0.8 m, tilt camera {pitch_deg:.0f} deg."
                         ),
                     }
                 )
-            elif status in ("ENKAZ_ALTI_KISMI_GORUNUM", "KISMI_GORUNUM_ENGEL_ARKASI"):
+            elif status in ("UNDER_DEBRIS_PARTIAL", "PARTLY_HIDDEN"):
                 goals.append(
                     {
                         "target_track_id": tr.track_id,
@@ -340,8 +340,8 @@ class TemporalTracker:
                         "delta_gimbal_pitch_deg": -10.0,
                         "uncertainty_score": round(1.0 - tr.trust_score, 2),
                         "reason": (
-                            f"Kazazede #{tr.track_id} ic kadrajda kismi gorunumlu (olasi enkaz/engel). "
-                            f"Farkli acisindan teyit icin 30 derece yorunge (orbit) manevrasi yap."
+                            f"Person #{tr.track_id} partly hidden: "
+                            f"orbit 30 deg for another view."
                         ),
                     }
                 )

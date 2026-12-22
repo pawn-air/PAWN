@@ -31,20 +31,20 @@ except ImportError:  # modül klasöründen bağımsız çalıştırma
 
 HEAVY_DAMAGE_INFO = {
     "aciga_cikmis_kolon_demiri": {
-        "status": "KRITIK_ACIGA_CIKMIS_DEMIR_COKME_RISKI",
-        "label": "AGIR HASAR: ACIGA CIKMIS KOLON DEMIRI (COKME TEHLIKESI!)",
+        "status": "CRITICAL_EXPOSED_REBAR",
+        "label": "HEAVY DAMAGE: EXPOSED REBAR (COLLAPSE RISK)",
         "base_severity": 88.0,
         "color": (0, 0, 255),      # Kırmızı
     },
     "beton_dokulmesi_spalling": {
-        "status": "KRITIK_BETON_KIRIGI_SPALLING",
-        "label": "AGIR HASAR: BETON DOKULMESI / KOLON KIRIGI",
+        "status": "CRITICAL_CONCRETE_SPALLING",
+        "label": "HEAVY DAMAGE: CONCRETE SPALLING",
         "base_severity": 72.0,
         "color": (0, 40, 255),     # Koyu Kırmızı-Turuncu
     },
     "duvar_gocugu_tugla": {
-        "status": "ORTA_DUVAR_SIVA_PATLAMASI_TUGLA",
-        "label": "YAPISAL HASAR: SIVA COKMESI / ACIGA CIKMIS TUGLA",
+        "status": "MEDIUM_FALLEN_PLASTER",
+        "label": "DAMAGE: FALLEN PLASTER / EXPOSED BRICK",
         "base_severity": 54.0,
         "color": (0, 140, 255),    # Turuncu
     },
@@ -94,10 +94,10 @@ class StructuralCrackSARDetector:
         self.crack_seg_path = resolve_model_file(crack_seg_path)
         self.heavy_damage_path = resolve_model_file(heavy_damage_path)
         if not self.crack_seg_path.exists():
-            raise FileNotFoundError(f"Çatlak modeli bulunamadı: {self.crack_seg_path}")
+            raise FileNotFoundError(f"Crack model not found: {self.crack_seg_path}")
 
         self.device = get_best_device()
-        print(f"[BİLGİ] Modül 4 v2 (Çatlak Segmentasyonu + Ağır Yapısal Hasar) donanımı: {self.device.upper()}")
+        print(f"[vision] Cracks/structural damage on {self.device.upper()}")
         self.crack_model = YOLO(str(self.crack_seg_path))
         self.heavy_model = (
             YOLO(str(self.heavy_damage_path))
@@ -279,8 +279,8 @@ class StructuralCrackSARDetector:
                 "angle_deg": 0.0,
                 "is_diagonal_shear": False,
                 "severity_score": 0.0,
-                "status": "DUSUK_RISK_YUZEYSEL",
-                "label": "YUZEYSEL KILCAL CATLAK (DUSUK RISK)",
+                "status": "LOW_RISK_SURFACE",
+                "label": "HAIRLINE CRACK (LOW RISK)",
                 "color": (0, 215, 255),
                 "centroid": (0, 0),
             }
@@ -310,17 +310,17 @@ class StructuralCrackSARDetector:
         severity_score = min(100.0, round(score, 1))
 
         if severity_score >= 52.0 or (length_ratio > 0.38 and max_width_px > 12.0):
-            status = "KRITIK_YAPISAL_KIRIK"
-            shear_tag = " [KESME KIRIGI]" if is_diagonal_shear else ""
-            label = f"HASAR: KRITIK KOLON/DUVAR KIRIGI{shear_tag}"
+            status = "CRITICAL_CRACK"
+            shear_tag = " [SHEAR]" if is_diagonal_shear else ""
+            label = f"CRACK: CRITICAL{shear_tag}"
             color = (0, 0, 255)
         elif severity_score >= 28.0:
-            status = "ORTA_YAPISAL_CATLAK"
-            label = "HASAR: DERIN DUVAR CATLAGI (ORTA RISK)"
+            status = "MEDIUM_CRACK"
+            label = "CRACK: DEEP (MEDIUM RISK)"
             color = (0, 140, 255)
         else:
-            status = "DUSUK_RISK_YUZEYSEL"
-            label = "HASAR: YUZEYSEL SIVA CATLAGI (DUSUK RISK)"
+            status = "LOW_RISK_SURFACE"
+            label = "CRACK: SURFACE (LOW RISK)"
             color = (0, 215, 255)
 
         return {
@@ -351,10 +351,10 @@ class StructuralCrackSARDetector:
             frame = frame_bgr
         else:
             if not img_path.exists():
-                raise FileNotFoundError(f"Görüntü bulunamadı: {img_path}")
+                raise FileNotFoundError(f"Image not found: {img_path}")
             frame = cv2.imread(str(img_path))
             if frame is None:
-                raise ValueError(f"Görüntü okunamadı: {img_path}")
+                raise ValueError(f"Cannot read image: {img_path}")
 
         img_h, img_w = frame.shape[:2]
         img_diag = math.hypot(img_w, img_h)
@@ -538,27 +538,27 @@ class StructuralCrackSARDetector:
 
                     if is_localized:
                         if cname == "aciga_cikmis_kolon_demiri":
-                            det_label = "YAPISAL HASAR: LOKAL ACIGA CIKMIS DEMIR UCU"
-                            det_status = "ORTA_LOKAL_ACIK_DEMIR_UCU"
+                            det_label = "DAMAGE: SMALL EXPOSED REBAR"
+                            det_status = "MEDIUM_SMALL_EXPOSED_REBAR"
                             sev = min(80.0, round(65.0 + area_ratio * 400.0, 1))
                         elif cname == "beton_dokulmesi_spalling":
-                            det_label = "YAPISAL HASAR: LOKAL BETON DOKULMESI / OYUK"
-                            det_status = "ORTA_LOKAL_BETON_DOKULMESI"
+                            det_label = "DAMAGE: SMALL CONCRETE SPALL"
+                            det_status = "MEDIUM_SMALL_SPALLING"
                             sev = min(60.0, round(42.0 + area_ratio * 350.0, 1))
                         elif cname == "duvar_gocugu_tugla":
-                            det_label = "YAPISAL HASAR: LOKAL SIVA DOKULMESI / TUGLA"
-                            det_status = "DUSUK_LOKAL_SIVA_PATLAMASI"
+                            det_label = "DAMAGE: SMALL PLASTER LOSS"
+                            det_status = "LOW_SMALL_PLASTER_LOSS"
                             sev = min(50.0, round(30.0 + area_ratio * 300.0, 1))
                         else:
-                            det_label = f"LOKAL HASAR: {cname}"
-                            det_status = "ORTA_LOKAL_HASAR"
+                            det_label = f"DAMAGE: {cname}"
+                            det_status = "MEDIUM_SMALL_DAMAGE"
                             sev = 40.0
                     else:
                         info = HEAVY_DAMAGE_INFO.get(
                             cname,
                             {
-                                "status": "KRITIK_YAPISAL_HASAR",
-                                "label": f"AGIR HASAR: {cname}",
+                                "status": "CRITICAL_DAMAGE",
+                                "label": f"HEAVY DAMAGE: {cname}",
                                 "base_severity": 70.0,
                                 "color": (0, 0, 255),
                             },
@@ -611,20 +611,20 @@ class StructuralCrackSARDetector:
             )
 
         if max_room_severity >= 52.0:
-            room_integrity = "KRITIK_TEHLIKE_ODA_COKEBILIR"
-            banner_txt = f"ODA SAGLAMLIGI: KRITIK TEHLIKE! (Hasar Skoru: {max_room_severity:.0f}/100)"
+            room_integrity = "CRITICAL_MAY_COLLAPSE"
+            banner_txt = f"STRUCTURE: CRITICAL (damage {max_room_severity:.0f}/100)"
             banner_col = (0, 0, 200)
         elif max_room_severity >= 28.0:
-            room_integrity = "ORTA_RISK_DIKKATLI_ILERLE"
-            banner_txt = f"ODA SAGLAMLIGI: ORTA YAPISAL RISK (Hasar Skoru: {max_room_severity:.0f}/100)"
+            room_integrity = "MEDIUM_RISK"
+            banner_txt = f"STRUCTURE: MEDIUM RISK (damage {max_room_severity:.0f}/100)"
             banner_col = (0, 110, 230)
         elif len(detections_report) > 0:
-            room_integrity = "DUSUK_RISK_YUZEYSEL"
-            banner_txt = f"ODA SAGLAMLIGI: DUSUK RISK / YUZEYSEL CATLAK ({max_room_severity:.0f}/100)"
+            room_integrity = "LOW_RISK_SURFACE"
+            banner_txt = f"STRUCTURE: LOW RISK (damage {max_room_severity:.0f}/100)"
             banner_col = (0, 160, 180)
         else:
-            room_integrity = "SAGLAM_HASAR_YOK"
-            banner_txt = "ODA SAGLAMLIGI: GUVENLI (Yapisal Catlak Yok)"
+            room_integrity = "NO_DAMAGE"
+            banner_txt = "STRUCTURE: OK (no cracks)"
             banner_col = (0, 150, 0)
 
         cv2.rectangle(annotated, (0, 0), (img_w, 42), banner_col, -1)
@@ -714,6 +714,6 @@ if __name__ == "__main__":
 
     detector = StructuralCrackSARDetector()
     for target in sys.argv[1:]:
-        print(f"\n[YAPISAL HASAR ANALİZİ v2] -> {target}")
+        print(f"\n[structural] {target}")
         rep = detector.analyze_image(target)
         print(json.dumps(rep, ensure_ascii=False, indent=2))

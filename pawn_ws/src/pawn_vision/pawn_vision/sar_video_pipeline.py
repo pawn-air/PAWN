@@ -52,6 +52,8 @@ _CATEGORY_TO_MOD_LABEL = {
     "hazard_signs": "mod3",
     "structural": "mod4",
 }
+# what the HUD corner shows for the module run on this frame
+_MOD_LABEL_TO_HUD = {"mod1": "PEOPLE", "mod2": "FIRE", "mod3": "SIGNS", "mod4": "STRUCTURE"}
 
 
 class SARVideoPipeline:
@@ -80,9 +82,9 @@ class SARVideoPipeline:
 
         print("=" * 72)
         print(
-            f"[SAR VİDEO MOTORU V2] Başlatılıyor... Mod: {self.mode.upper()} | "
-            f"Device: {self.device.upper()} | infer_width: {self.infer_width or 'NATIVE'} | "
-            f"Modüller: {', '.join(self.enabled_modules) or 'NONE'}"
+            f"[vision] Starting: mode {self.mode}, device {self.device.upper()}, "
+            f"width {self.infer_width or 'native'}, "
+            f"modules {', '.join(self.enabled_modules) or 'none'}"
         )
         print("=" * 72)
 
@@ -108,7 +110,7 @@ class SARVideoPipeline:
         for cat in self.enabled_modules:
             self._ensure_module_loaded(cat)
 
-        print("[SAR VİDEO MOTORU] Etkin modeller hazır!\n")
+        print("[vision] Models loaded.\n")
 
     def _warmup_size(self) -> int:
         if self.infer_width > 0:
@@ -516,18 +518,18 @@ class SARVideoPipeline:
             )
             trust = det.get("trust_score", det.get("confidence", 0.85))
             tid = det.get("track_id", 0)
-            lbl = f"[ID:{tid} T:{trust:.0%}] {det.get('description', 'HASAR')}"
+            lbl = f"[ID:{tid} T:{trust:.0%}] {det.get('description', 'DAMAGE')}"
             self._draw_hud_box(canvas, det["bbox_xyxy"], lbl, (pin["cx"], pin["cy"]), col)
 
         for det in self.cache["human_animal"]:
             st = det.get("status", "NORMAL")
             col = (
                 (0, 0, 255)
-                if st == "YERDE_YATIYOR_KRITIK"
+                if st == "LYING_DOWN_CRITICAL"
                 else (0, 140, 255)
-                if st == "ENKAZ_ALTI_KISMI_GORUNUM"
+                if st == "UNDER_DEBRIS_PARTIAL"
                 else (0, 215, 255)
-                if st == "KADRAJ_KIRPILMASI_BELIRSIZ"
+                if st == "CUT_OFF_AT_EDGE"
                 else (255, 180, 0)
                 if det.get("category") == "animal"
                 else (0, 200, 0)
@@ -541,7 +543,7 @@ class SARVideoPipeline:
             )
             trust = det.get("trust_score", det.get("confidence", 0.9))
             tid = det.get("track_id", 0)
-            lbl = f"[ID:{tid} T:{trust:.0%}] {det.get('description', 'INSAN')}"
+            lbl = f"[ID:{tid} T:{trust:.0%}] {det.get('description', 'PERSON')}"
             self._draw_hud_box(canvas, det["bbox_xyxy"], lbl, (pin["cx"], pin["cy"]), col)
 
         for det in self.cache["fire_smoke"]:
@@ -555,7 +557,7 @@ class SARVideoPipeline:
             )
             trust = det.get("trust_score", det.get("confidence", 0.85))
             tid = det.get("track_id", 0)
-            lbl = f"[ID:{tid} T:{trust:.0%}] {det.get('description', 'YANGIN')}"
+            lbl = f"[ID:{tid} T:{trust:.0%}] {det.get('description', 'FIRE')}"
             self._draw_hud_box(canvas, det["bbox_xyxy"], lbl, (pin["cx"], pin["cy"]), col)
 
         for det in self.cache["hazard_signs"]:
@@ -568,7 +570,7 @@ class SARVideoPipeline:
             )
             trust = det.get("trust_score", det.get("confidence", 0.88))
             tid = det.get("track_id", 0)
-            lbl = f"[ID:{tid} T:{trust:.0%}] {det.get('description', 'LEVHA')}"
+            lbl = f"[ID:{tid} T:{trust:.0%}] {det.get('description', 'SIGN')}"
             self._draw_hud_box(canvas, det["bbox_xyxy"], lbl, (pin["cx"], pin["cy"]), (180, 0, 255))
 
         # Risk & Triyaj HUD Panelleri
@@ -602,7 +604,7 @@ class SARVideoPipeline:
             self._ema_fps = 1000.0 / max(1e-3, self._ema_infer_ms)
 
         hud_perf_txt = (
-            f"{active_mod_label.upper()} ({w_inf}x{h_inf}) | "
+            f"{_MOD_LABEL_TO_HUD.get(active_mod_label, active_mod_label.upper())} ({w_inf}x{h_inf}) | "
             f"{self._ema_fps:.1f} FPS ({self._ema_infer_ms:.0f}ms)"
         )
         (ptw, _), _ = cv2.getTextSize(hud_perf_txt, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 2)
@@ -691,7 +693,7 @@ class SARVideoPipeline:
             "max_inference_ms": round(float(np.max(arr)), 2),
         }
         print("\n" + "=" * 72)
-        print("[PAWN VISION BENCHMARK SONUCU]")
+        print("[vision] Benchmark result")
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         print("=" * 72)
         return summary
@@ -708,7 +710,7 @@ class SARVideoPipeline:
         """
         cap = cv2.VideoCapture(source)
         if not cap.isOpened():
-            raise RuntimeError(f"Video kaynağı açılamadı: {source}")
+            raise RuntimeError(f"Cannot open video: {source}")
 
         w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -718,8 +720,8 @@ class SARVideoPipeline:
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 
         print(
-            f"[VİDEO BİLGİSİ] Kaynak: {source} | Boyut: {w}x{h} | "
-            f"Giriş FPS: {input_fps:.1f} | Toplam Kare: {total_frames}"
+            f"[vision] Video {source}: {w}x{h}, "
+            f"{input_fps:.1f} FPS, {total_frames} frames"
         )
 
         writer = None
@@ -746,9 +748,9 @@ class SARVideoPipeline:
                     writer.write(annotated_frame)
 
                 if display:
-                    cv2.imshow("DJI Tello SAR Master Perception Stream", annotated_frame)
+                    cv2.imshow("PAWN vision (q to stop)", annotated_frame)
                     if cv2.waitKey(1) & 0xFF == ord("q"):
-                        print("[BİLGİ] Kullanıcı 'q' tuşuna basarak durdurdu.")
+                        print("[vision] Stopped (q pressed).")
                         break
 
                 frame_count += 1
@@ -758,12 +760,12 @@ class SARVideoPipeline:
                     risk = report["risk_assessment"]["overall_risk_score_100"]
                     code = report["risk_assessment"]["triage_code"]
                     print(
-                        f"  -> Kare {frame_count:04d} | Hız: {avg_fps:.1f} FPS ({recent_ms:.1f} ms) | "
-                        f"Risk: {risk:.0f}/100 | Triyaj: {code}"
+                        f"  frame {frame_count:04d} | {avg_fps:.1f} FPS ({recent_ms:.1f} ms) | "
+                        f"risk {risk:.0f}/100 | {code}"
                     )
 
                 if max_frames and frame_count >= max_frames:
-                    print(f"[BİLGİ] Maksimum kare sınırına ulaşıldı: {max_frames}")
+                    print(f"[vision] Reached --max_frames {max_frames}")
                     break
 
         finally:
@@ -778,14 +780,14 @@ class SARVideoPipeline:
         arr = np.array(latencies_ms, dtype=np.float64) if latencies_ms else np.zeros(1)
 
         print("\n" + "=" * 72)
-        print("VİDEO İŞLEME TAMAMLANDI!")
-        print(f"  Toplam İşlenen Kare : {frame_count}")
-        print(f"  Toplam Süre         : {total_elapsed:.2f} saniye")
-        print(f"  Ortalama Akış Hızı  : {overall_avg_fps:.1f} FPS")
-        print(f"  Çıkarım Gecikmesi   : Ort {float(np.mean(arr)):.1f} ms | P95 {float(np.percentile(arr, 95)):.1f} ms")
+        print("[vision] Done")
+        print(f"  Frames      : {frame_count}")
+        print(f"  Time        : {total_elapsed:.2f} s")
+        print(f"  Average     : {overall_avg_fps:.1f} FPS")
+        print(f"  Inference   : avg {float(np.mean(arr)):.1f} ms, p95 {float(np.percentile(arr, 95)):.1f} ms")
         if output_path and Path(output_path).exists():
             print(
-                f"  Kayıt Edilen Video  : {Path(output_path).resolve()} "
+                f"  Saved       : {Path(output_path).resolve()} "
                 f"({os.path.getsize(output_path)/1e6:.2f} MB)"
             )
         print("=" * 72)
@@ -839,46 +841,46 @@ class SARVideoPipeline:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    parser = argparse.ArgumentParser(description="SAR Canlı Video, Dosya İşleme ve Performans Ölçümü")
+    parser = argparse.ArgumentParser(description="Run the PAWN vision modules over a video, a camera or a synthetic stream")
     parser.add_argument(
         "--source",
         type=str,
         default="0",
-        help="Video dosyası yolu, kamera ID (ör: 0) veya 'synthetic'",
+        help="Video file, camera index (e.g. 0) or 'synthetic'",
     )
     parser.add_argument(
         "--output",
         type=str,
         default="outputs/SAR_VIDEO_OUTPUT.mp4",
-        help="Çıktı video dosyası yolu (boş bırakılırsa kaydetmez)",
+        help="Output video file (empty: do not save)",
     )
     parser.add_argument(
         "--mode",
         type=str,
         default="multiplexed",
         choices=["multiplexed", "synchronous"],
-        help="İşleme modu",
+        help="Processing mode",
     )
     parser.add_argument(
         "--infer_width",
         type=int,
         default=640,
-        help="Çıkarım genişliği (ör: 640, 480, 416; 0 = tam çözünürlük)",
+        help="Inference width (e.g. 640, 480, 416; 0 = full resolution)",
     )
     parser.add_argument(
         "--modules",
         type=str,
         default="all",
-        help="Etkin modüller: 'all' veya virgüllü liste (human_animal,fire_smoke,hazard_signs,structural)",
+        help="Modules: 'all' or a comma list (human_animal,fire_smoke,hazard_signs,structural)",
     )
-    parser.add_argument("--max_frames", type=int, default=None, help="Maksimum işlenecek kare sayısı")
-    parser.add_argument("--display", action="store_true", help="Canlı pencerede göster")
+    parser.add_argument("--max_frames", type=int, default=None, help="Stop after this many frames")
+    parser.add_argument("--display", action="store_true", help="Show a live window")
     parser.add_argument(
         "--benchmark",
         action="store_true",
-        help="Video kaydetmeden FPS ve gecikme benchmark modunda çalıştır (kaynak yoksa 960x720 sentetik akış kullanır)",
+        help="Measure FPS and latency without saving video (no source: 960x720 synthetic stream)",
     )
-    parser.add_argument("--json_out", type=str, default="", help="Benchmark/rapor JSON çıktı dosyası")
+    parser.add_argument("--json_out", type=str, default="", help="Benchmark/report JSON output file")
     args = parser.parse_args(argv)
 
     pipeline = SARVideoPipeline(

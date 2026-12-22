@@ -34,7 +34,7 @@ from temporal_tracker import TemporalTracker
 class SARMasterPerceptionEngine:
     def __init__(self) -> None:
         print("=" * 72)
-        print("[SAR MASTER ENGINE V2] 4 Yapay Zeka Modülü + Risk & Active Perception Motoru Başlatılıyor...")
+        print("[vision] Loading all 4 modules, risk engine and tracker...")
         print("=" * 72)
         self.mod1_human = HumanAnimalSARDetector()
         self.mod2_fire = FireSmokeSARDetector()
@@ -59,7 +59,7 @@ class SARMasterPerceptionEngine:
         self.mod4_crack.crack_model.predict(dummy, verbose=False)
         if self.mod4_crack.heavy_model is not None:
             self.mod4_crack.heavy_model.predict(dummy, verbose=False)
-        print("[SAR MASTER ENGINE] Tüm modüller ve MPS GPU çekirdekleri hazır!\n")
+        print("[vision] Ready.\n")
 
     def analyze_full_image(
         self, image_path: str, output_dir: str = "outputs"
@@ -71,7 +71,7 @@ class SARMasterPerceptionEngine:
         img_path = Path(image_path)
         frame = cv2.imread(str(img_path))
         if frame is None:
-            raise ValueError(f"Görüntü okunamadı: {img_path}")
+            raise ValueError(f"Cannot read image: {img_path}")
 
         img_h, img_w = frame.shape[:2]
         t0 = time.perf_counter()
@@ -154,13 +154,13 @@ class SARMasterPerceptionEngine:
         rep4["detections"] = valid_cracks
         rep4["max_severity_score_100"] = max_valid_severity
         if max_valid_severity >= 52.0:
-            rep4["room_structural_integrity"] = "KRITIK_TEHLIKE_ODA_COKEBILIR"
+            rep4["room_structural_integrity"] = "CRITICAL_MAY_COLLAPSE"
         elif max_valid_severity >= 28.0:
-            rep4["room_structural_integrity"] = "ORTA_RISK_DIKKATLI_ILERLE"
+            rep4["room_structural_integrity"] = "MEDIUM_RISK"
         elif len(valid_cracks) > 0:
-            rep4["room_structural_integrity"] = "DUSUK_RISK_YUZEYSEL"
+            rep4["room_structural_integrity"] = "LOW_RISK_SURFACE"
         else:
-            rep4["room_structural_integrity"] = "SAGLAM_HASAR_YOK"
+            rep4["room_structural_integrity"] = "NO_DAMAGE"
 
         # ÇOK-MODÜLLÜ İÇ MEKAN RİSK DEĞERLENDİRME VE TRİYAJ HESABI (Ana Katkı)
         tm_risk = time.perf_counter()
@@ -212,11 +212,11 @@ class SARMasterPerceptionEngine:
             st = det["status"]
             col = (
                 (0, 0, 255)
-                if st == "YERDE_YATIYOR_KRITIK"
+                if st == "LYING_DOWN_CRITICAL"
                 else (0, 140, 255)
-                if st == "ENKAZ_ALTI_KISMI_GORUNUM"
+                if st == "UNDER_DEBRIS_PARTIAL"
                 else (0, 215, 255)
-                if st == "KADRAJ_KIRPILMASI_BELIRSIZ"
+                if st == "CUT_OFF_AT_EDGE"
                 else (255, 180, 0)
                 if det["category"] == "animal"
                 else (0, 200, 0)
@@ -230,7 +230,7 @@ class SARMasterPerceptionEngine:
                 col,
             )
             edge_info = det.get("edge_truncation", {})
-            if st == "KADRAJ_KIRPILMASI_BELIRSIZ" or edge_info.get("is_edge_truncated", False):
+            if st == "CUT_OFF_AT_EDGE" or edge_info.get("is_edge_truncated", False):
                 edges = edge_info.get("truncated_edges", [])
                 pitch_deg = -15.0 if "bottom" in edges else (12.0 if "top" in edges else -8.0)
                 active_inspection_goals.append(
@@ -244,12 +244,12 @@ class SARMasterPerceptionEngine:
                         "delta_gimbal_pitch_deg": pitch_deg,
                         "uncertainty_score": round(1.0 - float(det.get("confidence", 0.7)), 2),
                         "reason": (
-                            f"Kazazede #{idx_h} kadraj sinirindan kirpilmis ({','.join(edges) or 'kenar'}). "
-                            f"Tam vucut teyidi icin 0.8m geri cekil ve kamerayi {pitch_deg:.0f} derece eg."
+                            f"Person #{idx_h} cut off ({', '.join(edges) or 'edge'}): "
+                            f"back up 0.8 m, tilt camera {pitch_deg:.0f} deg."
                         ),
                     }
                 )
-            elif st == "ENKAZ_ALTI_KISMI_GORUNUM":
+            elif st == "UNDER_DEBRIS_PARTIAL":
                 norm_u = float(pin.get("norm_u", 0.5))
                 active_inspection_goals.append(
                     {
@@ -262,8 +262,8 @@ class SARMasterPerceptionEngine:
                         "delta_gimbal_pitch_deg": -10.0,
                         "uncertainty_score": round(1.0 - float(det.get("confidence", 0.7)), 2),
                         "reason": (
-                            f"Kazazede #{idx_h} ic kadrajda kismi gorunumlu (olasi enkaz/engel). "
-                            f"Farkli acisindan teyit icin 30 derece yorunge (orbit) manevrasi yap."
+                            f"Person #{idx_h} partly hidden: "
+                            f"orbit 30 deg for another view."
                         ),
                     }
                 )
@@ -423,7 +423,7 @@ def main() -> None:
 
     engine = SARMasterPerceptionEngine()
     for target in sys.argv[1:]:
-        print(f"\n[MASTER SAR ANALİZİ] -> {target}")
+        print(f"\n[all modules] {target}")
         rep = engine.analyze_full_image(target)
         print(json.dumps(rep, ensure_ascii=False, indent=2))
 

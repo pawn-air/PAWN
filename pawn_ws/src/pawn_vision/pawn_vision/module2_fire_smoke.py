@@ -69,11 +69,11 @@ class FireSmokeSARDetector:
         self.model_path = resolve_model_file(model_path)
         if not self.model_path.exists():
             raise FileNotFoundError(
-                f"Yangın/Duman model dosyası bulunamadı: {self.model_path}"
+                f"Fire/smoke model not found: {self.model_path}"
             )
         self.device = get_best_device()
-        print(f"[BİLGİ] Modül 2 (Yangın & Duman) donanımı: {self.device.upper()}")
-        print(f"[BİLGİ] Model yükleniyor: {self.model_path}")
+        print(f"[vision] Fire/smoke on {self.device.upper()}")
+        print(f"[vision] Loading model: {self.model_path}")
         self.model = YOLO(str(self.model_path))
 
         # Video akışlarında (Dense Optical Flow) önceki gri kare önbelleği
@@ -253,10 +253,10 @@ class FireSmokeSARDetector:
             frame = frame_bgr
         else:
             if not img_path.exists():
-                raise FileNotFoundError(f"Görüntü bulunamadı: {img_path}")
+                raise FileNotFoundError(f"Image not found: {img_path}")
             frame = cv2.imread(str(img_path))
             if frame is None:
-                raise ValueError(f"Görüntü okunamadı: {img_path}")
+                raise ValueError(f"Cannot read image: {img_path}")
 
         img_h, img_w = frame.shape[:2]
         total_img_area = float(img_h * img_w)
@@ -312,12 +312,12 @@ class FireSmokeSARDetector:
                 cy = int((bbox[1] + bbox[3]) / 2)
 
                 if area_ratio > 0.08:
-                    status = "KRITIK_YANGIN"
-                    label = f"YANGIN: KRITIK ALEV ({conf:.0%})"
+                    status = "LARGE_FIRE"
+                    label = f"FIRE: LARGE ({conf:.0%})"
                     color = (0, 0, 255)
                 else:
-                    status = "BASLANGIC_ATESI"
-                    label = f"YANGIN: ATES / ALEV ({conf:.0%})"
+                    status = "SMALL_FIRE"
+                    label = f"FIRE ({conf:.0%})"
                     color = (0, 90, 255)
 
                 detections_report.append(
@@ -358,8 +358,8 @@ class FireSmokeSARDetector:
                 cx = int((bbox[0] + bbox[2]) / 2)
                 cy = int((bbox[1] + bbox[3]) / 2)
 
-                status = "DUMAN_TEHLIKESI"
-                label = f"YANGIN: DUMAN TESPITI ({conf:.0%})"
+                status = "SMOKE"
+                label = f"SMOKE ({conf:.0%})"
                 color = (130, 130, 130)
 
                 detections_report.append(
@@ -454,6 +454,6 @@ if __name__ == "__main__":
 
     detector = FireSmokeSARDetector()
     for target in sys.argv[1:]:
-        print(f"\n[YANGIN ANALİZİ] -> {target}")
+        print(f"\n[fire/smoke] {target}")
         rep = detector.analyze_image(target)
         print(json.dumps(rep, ensure_ascii=False, indent=2))

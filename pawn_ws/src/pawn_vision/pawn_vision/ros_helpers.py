@@ -258,13 +258,13 @@ def _json_default(obj: Any) -> Any:
 def _resolve_hazard_type(category_key: str, det: Dict[str, Any]) -> str:
     """Map an internal pipeline category and detection dict to the ROS contract label."""
     if category_key == "human_animal":
-        return "FALL_RISK" if det.get("status") == "YERDE_YATIYOR_KRITIK" else "HUMAN"
+        return "FALL_RISK" if det.get("status") == "LYING_DOWN_CRITICAL" else "HUMAN"
     if category_key == "structural":
         return "CRACK"
     if category_key == "fire_smoke":
         class_name = str(det.get("class_name", "")).lower()
         description = str(det.get("description", "")).lower()
-        if "fire" in class_name or "yangin" in description:
+        if "fire" in class_name or "fire" in description:
             return "FIRE"
         return "SMOKE"
     if category_key == "hazard_signs":

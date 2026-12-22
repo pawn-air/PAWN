@@ -25,7 +25,7 @@ class TestMapDetectionToContract(unittest.TestCase):
 
         fall = map_detection_to_contract(
             "human_animal",
-            {"status": "YERDE_YATIYOR_KRITIK", "bbox_xyxy": base_bbox},
+            {"status": "LYING_DOWN_CRITICAL", "bbox_xyxy": base_bbox},
             1000,
             1000,
         )
@@ -57,7 +57,7 @@ class TestMapDetectionToContract(unittest.TestCase):
 
         fire_by_desc = map_detection_to_contract(
             "fire_smoke",
-            {"class_name": "flame", "description": "ACIK YANGIN TESPITI", "bbox_xyxy": base_bbox},
+            {"class_name": "flame", "description": "FIRE (90%)", "bbox_xyxy": base_bbox},
             1000,
             1000,
         )

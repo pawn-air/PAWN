@@ -37,13 +37,13 @@ HAZMAT_BASE_SCORES: Dict[str, float] = {
 }
 
 VICTIM_BASE_SCORES: Dict[str, float] = {
-    "YERDE_YATIYOR_KRITIK": 92.0,
-    "ENKAZ_ALTI_KISMI_GORUNUM": 90.0,
-    "OTURUYOR_COMELMIS": 65.0,
-    "HAYVAN_TESPIT_EDILDI": 48.0,
-    "KISMI_GORUNUM_ENGEL_ARKASI": 45.0,
-    "KADRAJ_KIRPILMASI_BELIRSIZ": 38.0,
-    "AYAKTA": 34.0,
+    "LYING_DOWN_CRITICAL": 92.0,
+    "UNDER_DEBRIS_PARTIAL": 90.0,
+    "SITTING_CROUCHING": 65.0,
+    "ANIMAL_DETECTED": 48.0,
+    "PARTLY_HIDDEN": 45.0,
+    "CUT_OFF_AT_EDGE": 38.0,
+    "STANDING": 34.0,
 }
 
 
@@ -118,10 +118,10 @@ class IndoorSARRiskAssessmentEngine:
         for f_det in fire_smoke_dets:
             st = f_det.get("status", "")
             area_r = float(f_det.get("frame_area_ratio", 0.02))
-            if st == "KRITIK_YANGIN":
+            if st == "LARGE_FIRE":
                 has_active_flame = True
                 fire_scores.append(min(100.0, 84.0 + area_r * 110.0))
-            elif st == "BASLANGIC_ATESI":
+            elif st == "SMALL_FIRE":
                 has_active_flame = True
                 fire_scores.append(min(92.0, 68.0 + area_r * 140.0))
             else:
@@ -165,12 +165,12 @@ class IndoorSARRiskAssessmentEngine:
         animals_count = 0
 
         for v_det in human_animal_dets:
-            st = v_det.get("status", "AYAKTA")
+            st = v_det.get("status", "STANDING")
             cat = v_det.get("category", "human")
             victim_scores.append(VICTIM_BASE_SCORES.get(st, 40.0))
             if cat == "animal":
                 animals_count += 1
-            elif st in ("YERDE_YATIYOR_KRITIK", "ENKAZ_ALTI_KISMI_GORUNUM"):
+            elif st in ("LYING_DOWN_CRITICAL", "UNDER_DEBRIS_PARTIAL"):
                 critical_humans += 1
             else:
                 conscious_humans += 1
@@ -199,7 +199,7 @@ class IndoorSARRiskAssessmentEngine:
             add_s = round(16.0 * prox_factor, 1)
             synergy_bonus += add_s
             synergy_alerts.append(
-                f"KRITIK SINERJI: Kazazede ile Oda Ici Yangin/Duman Ayni Ortamda (Mesafe:{min_d:.2f}, +{add_s:.0f} Risk)"
+                f"Person near fire/smoke (distance {min_d:.2f}, +{add_s:.0f} risk)"
             )
 
         # Sinerji B: İçerideki Canlı + Ağır/Orta Yapısal Çökme Riski
@@ -213,7 +213,7 @@ class IndoorSARRiskAssessmentEngine:
             add_s = round(14.0 * prox_factor, 1)
             synergy_bonus += add_s
             synergy_alerts.append(
-                f"YAPISAL SINERJI: Hasarli/Cokme Riskli Odada Canli Mahsur (Mesafe:{min_d:.2f}, +{add_s:.0f} Risk)"
+                f"Person in a damaged room (distance {min_d:.2f}, +{add_s:.0f} risk)"
             )
 
         # Sinerji C: Aktif Yangın/Duman + Yanıcı/Patlayıcı veya Kimyasal Levha (BLEVE / Toksik Gaz)
@@ -223,14 +223,14 @@ class IndoorSARRiskAssessmentEngine:
         ):
             synergy_bonus += 20.0
             synergy_alerts.append(
-                "PATLAMA SINERJISI: Aktif Ates/Duman + Yanici/Kimyasal Madde Levhasi (Ikincil Patlama Riski +20)"
+                "Fire/smoke near a flammable or chemical sign (explosion risk, +20)"
             )
 
         # Sinerji D: Yapısal Duvar/Tavan Göçüğü + Yüksek Voltaj Levhası (Enkazda Elektrik Kaçağı)
         if r_structural >= 28.0 and "elektrik_tehlikesi" in detected_hazmat_classes:
             synergy_bonus += 12.0
             synergy_alerts.append(
-                "ELEKTRIK SINERJISI: Yapisal Hasar + Yuksek Voltaj Bolgesi (Kablo Kopmasi / Carpma Riski +12)"
+                "Structural damage near a high-voltage sign (shock risk, +12)"
             )
 
         synergy_bonus = min(35.0, round(synergy_bonus, 1))
@@ -250,19 +250,19 @@ class IndoorSARRiskAssessmentEngine:
 
         # 5 Kademeli Genel Risk Seviyesi
         if r_total >= 78.0:
-            risk_level = "SEVIYE_5_EKSTREM_FELAKET_RISKI"
+            risk_level = "LEVEL_5_EXTREME"
             risk_color_bgr = (0, 0, 225)
         elif r_total >= 56.0:
-            risk_level = "SEVIYE_4_KRITIK_ACIL_TEHLIKE"
+            risk_level = "LEVEL_4_CRITICAL"
             risk_color_bgr = (0, 45, 240)
         elif r_total >= 34.0:
-            risk_level = "SEVIYE_3_YUKSEK_RISK_KONTROLLU"
+            risk_level = "LEVEL_3_HIGH"
             risk_color_bgr = (0, 130, 255)
         elif r_total >= 14.0:
-            risk_level = "SEVIYE_2_DUSUK_ORTA_RISK"
+            risk_level = "LEVEL_2_MODERATE"
             risk_color_bgr = (0, 195, 245)
         else:
-            risk_level = "SEVIYE_1_GUVENLI_TEMIZ_ODA"
+            risk_level = "LEVEL_1_SAFE"
             risk_color_bgr = (40, 175, 40)
 
         # ---------------------------------------------------------------------
@@ -272,76 +272,76 @@ class IndoorSARRiskAssessmentEngine:
             (conscious_humans > 0 or animals_count > 0)
             and (r_thermal >= 55.0 or r_structural >= 52.0 or r_hazmat >= 75.0)
         ):
-            triage_code = "KIRMIZI_KOD_P1_ACIL_CAN_KURTARMA"
-            triage_summary = "HAYATI ONCELIK (P1): Iceride kritik yarali veya aktif tehlike altinda canli var!"
+            triage_code = "P1_RED_RESCUE_NOW"
+            triage_summary = "P1: Badly hurt person, or a person next to an active hazard."
         elif conscious_humans > 0 or animals_count > 0:
-            triage_code = "TURUNCU_KOD_P2_ONCELIKLI_TAHLIYE"
-            triage_summary = "ONCELIKLI TAHLIYE (P2): Odada kurtarilmayi bekleyen canli (insan/hayvan) tespit edildi."
+            triage_code = "P2_ORANGE_EVACUATE"
+            triage_summary = "P2: Person or animal waiting to be rescued."
         elif r_thermal >= 50.0 or r_structural >= 50.0 or r_hazmat >= 65.0:
-            triage_code = "SARI_KOD_P3_TEHLIKE_IZOLASYONU_GIRIS_YASAK"
-            triage_summary = "TEHLIKE IZOLASYONU (P3): Canli yok ancak oda cokme/yangin/CBRN acisindan yuksek tehlikeli!"
+            triage_code = "P3_YELLOW_NO_ENTRY"
+            triage_summary = "P3: Nobody inside, but the room is unsafe (collapse, fire or CBRN)."
         elif r_structural > 0.0 or r_hazmat > 0.0:
-            triage_code = "MAVI_KOD_P4_DIKKATLI_GOZLEM"
-            triage_summary = "DIKKATLI GOZLEM (P4): Odada yuzeysel/orta yapisal hasar veya genel uyari mevcut."
+            triage_code = "P4_BLUE_OBSERVE"
+            triage_summary = "P4: Minor structural damage or a general caution sign."
         else:
-            triage_code = "YESIL_KOD_P5_TEMIZ_GUVENLI_ODA"
-            triage_summary = "TEMIZ ALAN (P5): Odada yapisal hasar, yangin, tehlike levhasi veya yarali yok."
+            triage_code = "P5_GREEN_CLEAR"
+            triage_summary = "P5: No damage, fire, hazard sign or injured person seen."
 
         # Zorunlu KKD (PPE) ve Taktik Eylem Önerileri
-        required_ppe: List[str] = ["Standart SAR Kaski & Eldiven"]
+        required_ppe: List[str] = ["Helmet and gloves"]
         tactical_actions: List[str] = []
 
         if critical_humans > 0:
             tactical_actions.append(
-                f"ACIL MEDIKAL: {critical_humans} kritik kazazede (yerde/enkaz altinda) icin travma sedyesi hazirla."
+                f"Medical: prepare stretchers for {critical_humans} badly hurt person(s)."
             )
         if conscious_humans > 0 or animals_count > 0:
             tactical_actions.append(
-                f"TAHLIYE: Icerideki {conscious_humans} kisi ve {animals_count} evcil hayvani guvenli koridordan cikar."
+                f"Evacuate {conscious_humans} person(s) and {animals_count} animal(s) by a safe route."
             )
         if has_active_flame or has_indoor_smoke:
-            required_ppe.extend(["SCBA Bagimsiz Oksijen Tupu", "Yanmaz Nomex Kiyafet", "Termal Kamera"])
+            required_ppe.extend(["Breathing apparatus (SCBA)", "Fire-resistant suit", "Thermal camera"])
             tactical_actions.append(
-                "YANGIN MUDAHALESI: Kapali oda Flashover riski! Kapiyi kontrolsuz acma, once sogutma/sondurme uygula."
+                "Fire: flashover risk. Cool or extinguish before opening the door."
             )
         if "elektrik_tehlikesi" in detected_hazmat_classes:
-            required_ppe.append("Dielektrik Yalitkan Cizme & Eldiven")
+            required_ppe.append("Insulated boots and gloves")
             tactical_actions.append(
-                "ELEKTRIK GUVENLIGI: Odaya girmeden once bina ana elektrik salterini kapat."
+                "Electrical: cut the main power before entering."
             )
         if any(c in ("kimyasal_toksik", "biyolojik_tehlike", "radyasyon") for c in detected_hazmat_classes):
-            required_ppe.append("CBRN Koruyucu Tulum & Tam Yuz Gaz Maskesi")
+            required_ppe.append("CBRN suit and full-face mask")
             tactical_actions.append(
-                "CBRN PROTOKOLU: Tehlikeli madde levhasi tespit edildi; gaz/radyasyon olcumu yapmadan girme."
+                "CBRN: hazardous-material sign seen. Measure gas/radiation before entering."
             )
         if "yanici_patlayici" in detected_hazmat_classes:
             tactical_actions.append(
-                "PATLAMA RISKI: Odada yanici/patlayici madde uyarisi var; kivilcim cikaracak kesici alet kullanma."
+                "Explosion risk: flammable/explosive sign. No spark-making tools."
             )
         if has_exposed_rebar or r_structural >= 52.0:
-            required_ppe.append("Agir Enkaz Titresim Sensoru")
+            required_ppe.append("Collapse vibration sensor")
             tactical_actions.append(
-                "YAPISAL TAHKIMAT: Tavan/kolon cokme riski kritik! Teleskopik dikme (shoring) kurmadan odaya girme."
+                "Structure: collapse risk. Shore up before entering."
             )
         elif r_structural >= 28.0:
             tactical_actions.append(
-                "YAPISAL KONTROL: Duvar/kolonda orta olcekli catlak mevcut; artci sarsintida tasiyici kolondan uzak dur."
+                "Structure: cracks in walls/columns. Keep away from columns during aftershocks."
             )
 
         if not tactical_actions:
             tactical_actions.append(
-                "RUTIN TARAMA: Oda guvenli gorunuyor, SLAM haritasinda YESIL (Temiz) olarak isaretle."
+                "Room looks safe. Mark it clear on the map."
             )
 
         # Kurtarma Ekibi Giriş İzni
         if r_total >= 75.0 and critical_humans == 0:
-            entry_permission = "INSAN_GIRISI_YASAK_SADECE_DRONE_ROBOT"
+            entry_permission = "NO_ENTRY_ROBOTS_ONLY"
         elif r_total >= 55.0:
-            entry_permission = "SADECE_TAM_DONANIMLI_ACIL_KURTARMA_TIMI"
+            entry_permission = "EQUIPPED_RESCUE_TEAM_ONLY"
         elif r_total >= 25.0:
-            entry_permission = "KONTROLLU_VE_KKD_ILE_DIKKATLI_GIRIS"
+            entry_permission = "CAREFUL_ENTRY_WITH_PPE"
         else:
-            entry_permission = "GUVENLI_SERBEST_GIRIS"
+            entry_permission = "SAFE_TO_ENTER"
 
         return {
             "overall_risk_score_100": r_total,
@@ -393,8 +393,8 @@ class IndoorSARRiskAssessmentEngine:
         cv2.rectangle(canvas, (0, 0), (10, top_h), col, -1)
         cv2.line(canvas, (0, top_h), (w, top_h), col, 2)
 
-        line1 = f"INDOOR SAR RISK ENGINE | GENEL RISK: {r_tot:.0f}/100 ({r_lvl}) | ODA GUVENLIGI: {safety:.0f}/100"
-        line2 = f"TRIYAJ: {triage} | GIRIS: {risk_report['entry_permission']}"
+        line1 = f"RISK {r_tot:.0f}/100 ({r_lvl}) | ROOM SAFETY {safety:.0f}/100"
+        line2 = f"TRIAGE: {triage} | ENTRY: {risk_report['entry_permission']}"
         font = cv2.FONT_HERSHEY_SIMPLEX
         s1 = min(0.54, max(0.38, w / 1650.0))
         s2 = min(0.46, max(0.35, w / 1850.0))
@@ -411,16 +411,16 @@ class IndoorSARRiskAssessmentEngine:
         cv2.line(canvas, (0, y0), (w, y0), (90, 95, 110), 1)
 
         metrics_txt = (
-            f"ALT RISKLER -> Yapisal:{subs['structural_collapse_risk']:.0f} | "
-            f"Termal/Yangin:{subs['thermal_fire_smoke_risk']:.0f} | "
-            f"CBRN/Levha:{subs['hazmat_cbrn_risk']:.0f} | "
-            f"Kazazede:{subs['victim_criticality_score']:.0f} | "
-            f"Sinerji:+{subs['compound_synergy_bonus']:.0f}"
+            f"Structure {subs['structural_collapse_risk']:.0f} | "
+            f"Fire {subs['thermal_fire_smoke_risk']:.0f} | "
+            f"Signs {subs['hazmat_cbrn_risk']:.0f} | "
+            f"People {subs['victim_criticality_score']:.0f} | "
+            f"Combined +{subs['compound_synergy_bonus']:.0f}"
         )
         action_txt = (
             risk_report["synergy_alerts"][0]
             if risk_report["synergy_alerts"]
-            else f"ONERI: {risk_report['tactical_actions'][0]}"
+            else f"{risk_report['tactical_actions'][0]}"
         )
         if len(action_txt) > 108:
             action_txt = action_txt[:105] + "..."

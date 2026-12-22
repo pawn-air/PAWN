@@ -4,12 +4,12 @@ MODÜL 1 (v2.2 - Kapsamlı & V2 Kararlılık): İnsan & Hayvan Algılama + Kadra
 Geliştirmeler (V2 Blueprint Uyumlu):
 1. Kadraj Kenarı Farkındalığı (`check_edge_proximity`):
    - Kişi kameranın alt/üst/yan sınırından kadraja yarım girmişse, bacakların görünmemesini
-     "ENKAZ ALTI" olarak yanlış etiketlemez; `KADRAJ_KIRPILMASI_BELIRSIZ` olarak işaretler
+     "ENKAZ ALTI" olarak yanlış etiketlemez; `CUT_OFF_AT_EDGE` olarak işaretler
      ve Otonom Aktif Algılama (Active Perception) manevrası talep eder.
-   - Eğer üst gövde dik ve net ise `AYAKTA` olarak sınıflandırır.
+   - Eğer üst gövde dik ve net ise `STANDING` olarak sınıflandırır.
 2. Sadece Baş/Omuz Görünümünde En-Boy Oranı Düzeltmesi:
    - Sadece baş ve omuz göründüğünde kutu doğal olarak yatay/geniştir (`aspect_ratio > 1.12`).
-     Kalça/bacak görünmeden ve gövde açısı yatay olmadan kişiye hatalı `YERDE_YATIYOR_KRITIK`
+     Kalça/bacak görünmeden ve gövde açısı yatay olmadan kişiye hatalı `LYING_DOWN_CRITICAL`
      alarmı verilmesi engellendi.
 3. Çoklu Model Çapraz Doğrulama (Pose + Det):
    - Kedi/köpeklerin, çamaşırlığın, koltukların veya yatak yastıklarının düşük güvenli
@@ -33,9 +33,9 @@ except ImportError:  # modül klasöründen bağımsız çalıştırma
     from weights_locator import find_weight, weight_search_dirs
 
 ANIMAL_CLASS_IDS = {
-    14: "Kus (Bird)",
-    15: "Kedi (Cat)",
-    16: "Kopek (Dog)",
+    14: "Bird",
+    15: "Cat",
+    16: "Dog",
 }
 
 FALLEN_MODEL_NAME = "person_fallen_yolo11s.pt"
@@ -108,13 +108,12 @@ class HumanAnimalSARDetector:
             else self.models_dir / "yolo11n-pose.pt"
         )
         print(
-            f"[BİLGİ] Modül 1 v3 (İnsan/Hayvan & İç Mekan SAR) donanımı: {self.device.upper()} | "
-            f"Modeller: {det_path.name} + {pose_path.name}"
+            f"[vision] People/animals: {det_path.name} + {pose_path.name} on {self.device.upper()}"
         )
         if not det_path.exists():
-            raise FileNotFoundError(f"Det modeli bulunamadı: {det_path}")
+            raise FileNotFoundError(f"Detection model not found: {det_path}")
         if not pose_path.exists():
-            raise FileNotFoundError(f"Pose modeli bulunamadı: {pose_path}")
+            raise FileNotFoundError(f"Pose model not found: {pose_path}")
 
         self.det_model = YOLO(str(det_path))
         self.pose_model = YOLO(str(pose_path))
@@ -124,8 +123,8 @@ class HumanAnimalSARDetector:
         fallen_path = find_weight(FALLEN_MODEL_NAME) or (self.models_dir / FALLEN_MODEL_NAME)
         self.fallen_model = YOLO(str(fallen_path)) if Path(fallen_path).exists() else None
         print(
-            f"[BİLGİ] Modül 1 yerde-yatan dedektörü: "
-            f"{Path(fallen_path).name if self.fallen_model else 'YOK (yalnızca poz kuralları)'}"
+            f"[vision] Lying-person model: "
+            f"{Path(fallen_path).name if self.fallen_model else 'none (pose rules only)'}"
         )
 
     @staticmethod
@@ -242,8 +241,8 @@ class HumanAnimalSARDetector:
         )
         if is_truly_horizontal_body:
             return (
-                "YERDE_YATIYOR_KRITIK",
-                "INSAN: YERDE YATIYOR / DUSMUS (KRITIK)",
+                "LYING_DOWN_CRITICAL",
+                "PERSON: LYING DOWN (CRITICAL)",
                 torso_angle_deg,
                 visible_parts,
             )
@@ -259,15 +258,15 @@ class HumanAnimalSARDetector:
                     or (edge_info["touches_bottom"] and height >= img_h * 0.38 and bool(vis[5] and vis[6]))
                 ):
                     return (
-                        "AYAKTA",
-                        "INSAN: AYAKTA (NORMAL)",
+                        "STANDING",
+                        "PERSON: STANDING",
                         torso_angle_deg,
                         visible_parts,
                     )
                 # Kadraj kenarında kısmi görünüm -> Enkaz altı DEĞİL, Aktif Algılama ile teyit gerekli!
                 return (
-                    "KADRAJ_KIRPILMASI_BELIRSIZ",
-                    "INSAN: KISMI GORUNUM (KADRAJ SINIRI - TEYIT GEREKLI)",
+                    "CUT_OFF_AT_EDGE",
+                    "PERSON: CUT OFF AT EDGE (CHECK)",
                     torso_angle_deg,
                     visible_parts,
                 )
@@ -275,14 +274,14 @@ class HumanAnimalSARDetector:
             # Kutu kadrajın güvenli iç alanında (0.05*H < y < 0.90*H) ve alt vücut kapalıysa -> Gerçek Enkaz Altı!
             if head_vis or shoulders_vis:
                 return (
-                    "ENKAZ_ALTI_KISMI_GORUNUM",
-                    "INSAN: ENKAZ ALTI (UST GOVDE GORUNUYOR)",
+                    "UNDER_DEBRIS_PARTIAL",
+                    "PERSON: UNDER DEBRIS (UPPER BODY)",
                     torso_angle_deg,
                     visible_parts,
                 )
             return (
-                "ENKAZ_ALTI_KISMI_GORUNUM",
-                "INSAN: ENKAZ ALTI / KISMI UZUV TESPITI",
+                "UNDER_DEBRIS_PARTIAL",
+                "PERSON: UNDER DEBRIS (LIMB)",
                 torso_angle_deg,
                 visible_parts,
             )
@@ -290,27 +289,27 @@ class HumanAnimalSARDetector:
         # 3. Çömelmiş / Oturuyor (Gövde dik ama bacak mesafesi gövdeye göre çok kısa/katlanmış)
         if torso_len > 15.0 and 0.0 < leg_len < torso_len * 0.72 and aspect_ratio > 0.55:
             return (
-                "OTURUYOR_COMELMIS",
-                "INSAN: COMELMIS / OTURUYOR (YARDIM BEKLIYOR)",
+                "SITTING_CROUCHING",
+                "PERSON: SITTING / CROUCHING",
                 torso_angle_deg,
                 visible_parts,
             )
 
         # 4. Ayakta (Normal)
         return (
-            "AYAKTA",
-            "INSAN: AYAKTA (NORMAL)",
+            "STANDING",
+            "PERSON: STANDING",
             torso_angle_deg,
             visible_parts,
         )
 
     @staticmethod
     def _status_color(status_code: str) -> Tuple[int, int, int]:
-        if status_code == "YERDE_YATIYOR_KRITIK":
+        if status_code == "LYING_DOWN_CRITICAL":
             return (0, 0, 255)
-        if status_code in ("ENKAZ_ALTI_KISMI_GORUNUM", "OTURUYOR_COMELMIS"):
+        if status_code in ("UNDER_DEBRIS_PARTIAL", "SITTING_CROUCHING"):
             return (0, 140, 255)
-        if status_code in ("KADRAJ_KIRPILMASI_BELIRSIZ", "KISMI_GORUNUM_ENGEL_ARKASI"):
+        if status_code in ("CUT_OFF_AT_EDGE", "PARTLY_HIDDEN"):
             return (0, 215, 255)
         return (0, 200, 0)
 
@@ -356,11 +355,11 @@ class HumanAnimalSARDetector:
     ) -> Tuple[str, str]:
         """Poz kurallarının verdiği durumu iç mekân modeli ve mobilya bağlamıyla düzeltir.
 
-        - İç mekân modeli kişiyi yüksek güvenle "yerde yatan" görürse -> YERDE_YATIYOR_KRITIK.
-        - Poz kuralı "yerde" dese de model kişiyi güvenle "insan (dik)" görürse -> OTURUYOR_COMELMIS.
+        - İç mekân modeli kişiyi yüksek güvenle "yerde yatan" görürse -> LYING_DOWN_CRITICAL.
+        - Poz kuralı "yerde" dese de model kişiyi güvenle "insan (dik)" görürse -> SITTING_CROUCHING.
         - "Enkaz altı" kritik kararı, alt gövdeyi bir mobilya kapatıyorsa ya da model kişiyi dik
           bir insan olarak görüp baş dik duruyorsa veya modelin kutusu kişiyle büyük ölçüde
-          örtüşüyorsa (masa arkasında oturan / sırtı dönük kişi) KISMI_GORUNUM_ENGEL_ARKASI'na düşürülür.
+          örtüşüyorsa (masa arkasında oturan / sırtı dönük kişi) PARTLY_HIDDEN'na düşürülür.
           Bu durum aktif algılamada yine yörünge (orbit) teyit manevrası ister.
         """
         best, best_iou = None, 0.35
@@ -377,18 +376,18 @@ class HumanAnimalSARDetector:
             and best[1] >= 0.45
             and lying_trustworthy
         ):
-            return "YERDE_YATIYOR_KRITIK", "INSAN: YERDE YATIYOR / DUSMUS (KRITIK)"
+            return "LYING_DOWN_CRITICAL", "PERSON: LYING DOWN (CRITICAL)"
         model_upright = best is not None and best[2] == FALLEN_CLS_UPRIGHT and best[1] >= 0.55
 
-        if status_code == "YERDE_YATIYOR_KRITIK" and model_upright:
-            return "OTURUYOR_COMELMIS", "INSAN: COMELMIS / OTURUYOR (YARDIM BEKLIYOR)"
-        if status_code == "ENKAZ_ALTI_KISMI_GORUNUM" and (
+        if status_code == "LYING_DOWN_CRITICAL" and model_upright:
+            return "SITTING_CROUCHING", "PERSON: SITTING / CROUCHING"
+        if status_code == "UNDER_DEBRIS_PARTIAL" and (
             self._furniture_occludes_lower_body(bbox, furniture_boxes)
             or (model_upright and (head_upright or best_iou >= 0.60))
         ):
             return (
-                "KISMI_GORUNUM_ENGEL_ARKASI",
-                "INSAN: KISMI GORUNUM (MASA/ENGEL ARKASI - TEYIT)",
+                "PARTLY_HIDDEN",
+                "PERSON: PARTLY HIDDEN (CHECK)",
             )
         return status_code, label_text
 
@@ -539,10 +538,10 @@ class HumanAnimalSARDetector:
             frame = frame_bgr
         else:
             if not img_path.exists():
-                raise FileNotFoundError(f"Görüntü bulunamadı: {img_path}")
+                raise FileNotFoundError(f"Image not found: {img_path}")
             frame = cv2.imread(str(img_path))
             if frame is None:
-                raise ValueError(f"Görüntü okunamadı: {img_path}")
+                raise ValueError(f"Cannot read image: {img_path}")
 
         img_h, img_w = frame.shape[:2]
         annotated = frame.copy() if save_output else frame
@@ -701,13 +700,13 @@ class HumanAnimalSARDetector:
                 img_w,
                 img_h,
             )
-            if status_code == "AYAKTA" and conf < 0.45:
+            if status_code == "STANDING" and conf < 0.45:
                 continue
-            if status_code == "KADRAJ_KIRPILMASI_BELIRSIZ" and conf < 0.52 and not confirmed_by_det:
+            if status_code == "CUT_OFF_AT_EDGE" and conf < 0.52 and not confirmed_by_det:
                 continue
             # "Enkaz altı" kritik (P1) bir karardır: yalnızca poz iskeletine dayanıyorsa ek kanıt iste.
             # (Askıdaki kıyafet, raf/tezgâh dokusu gibi hayalet iskeletler boş odada alarm üretiyordu.)
-            if status_code == "ENKAZ_ALTI_KISMI_GORUNUM":
+            if status_code == "UNDER_DEBRIS_PARTIAL":
                 det_support = any(
                     self._compute_iou(bbox, pb) > 0.30 and pconf >= 0.40
                     for pb, pconf in det_person_candidates
@@ -776,20 +775,20 @@ class HumanAnimalSARDetector:
             cy = int((bbox[1] + bbox[3]) / 2)
 
             if edge_info["is_edge_truncated"]:
-                status_code = "KADRAJ_KIRPILMASI_BELIRSIZ"
-                label_text = "INSAN: KISMI GORUNUM (KADRAJ SINIRI - TEYIT GEREKLI)"
+                status_code = "CUT_OFF_AT_EDGE"
+                label_text = "PERSON: CUT OFF AT EDGE (CHECK)"
                 color = (0, 215, 255)
             elif bw / bh > 1.25:
-                status_code = "YERDE_YATIYOR_KRITIK"
-                label_text = "INSAN: YERDE YATIYOR (ISKELET KISMI)"
+                status_code = "LYING_DOWN_CRITICAL"
+                label_text = "PERSON: LYING DOWN (PARTIAL POSE)"
                 color = (0, 0, 255)
             else:
                 # İskeletsiz, yalnızca nesne modeline dayanan "enkaz altı": çok küçük veya
                 # orta güvenli kutular (tezgâh/raf dokusu) kritik alarm üretmesin.
                 if conf < 0.62 or (bw * bh) < (img_w * img_h * 0.004):
                     continue
-                status_code = "ENKAZ_ALTI_KISMI_GORUNUM"
-                label_text = "INSAN: ENKAZ ALTI / KISMI GORUNUM"
+                status_code = "UNDER_DEBRIS_PARTIAL"
+                label_text = "PERSON: UNDER DEBRIS (PARTIAL)"
                 color = (0, 140, 255)
 
             refined_code, label_text = self._refine_victim_status(
@@ -842,12 +841,12 @@ class HumanAnimalSARDetector:
             reported_humans.append(fbox)
             cx = int((fbox[0] + fbox[2]) / 2)
             cy = int((fbox[1] + fbox[3]) / 2)
-            label_text = "INSAN: YERDE YATIYOR / DUSMUS (KRITIK)"
+            label_text = "PERSON: LYING DOWN (CRITICAL)"
             detections_report.append(
                 {
                     "category": "human",
                     "class_name": "person",
-                    "status": "YERDE_YATIYOR_KRITIK",
+                    "status": "LYING_DOWN_CRITICAL",
                     "description": label_text,
                     "visible_body_parts": [],
                     "confidence": round(fconf, 3),
@@ -880,8 +879,8 @@ class HumanAnimalSARDetector:
             if self._is_shoe_or_floor_clutter(frame, bbox, conf):
                 continue
 
-            animal_name = ANIMAL_CLASS_IDS.get(cls_id, "Kopek (Dog)")
-            label_text = f"HAYVAN: {animal_name}"
+            animal_name = ANIMAL_CLASS_IDS.get(cls_id, "Dog")
+            label_text = f"ANIMAL: {animal_name}"
             color = (255, 180, 0)
             cx = int((bbox[0] + bbox[2]) / 2)
             cy = int((bbox[1] + bbox[3]) / 2)
@@ -890,7 +889,7 @@ class HumanAnimalSARDetector:
                 {
                     "category": "animal",
                     "class_name": animal_name,
-                    "status": "HAYVAN_TESPIT_EDILDI",
+                    "status": "ANIMAL_DETECTED",
                     "description": label_text,
                     "confidence": round(conf, 3),
                     "bbox_xyxy": [round(v, 1) for v in bbox],
@@ -993,6 +992,6 @@ if __name__ == "__main__":
 
     detector = HumanAnimalSARDetector()
     for target in sys.argv[1:]:
-        print(f"\n[ANALİZ EDİLİYOR] -> {target}")
+        print(f"\n[people/animals] {target}")
         report = detector.analyze_image(target)
         print(json.dumps(report, ensure_ascii=False, indent=2))

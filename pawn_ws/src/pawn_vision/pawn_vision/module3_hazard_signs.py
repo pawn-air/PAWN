@@ -32,33 +32,33 @@ except ImportError:  # modül klasöründen bağımsız çalıştırma
 
 HAZARD_INFO = {
     "elektrik_tehlikesi": {
-        "display": "TEHLIKE: YUKSEK VOLTAJ / ELEKTRIK",
-        "risk_level": "YUKSEK_ELEKTRIK_RISKI",
+        "display": "SIGN: HIGH VOLTAGE",
+        "risk_level": "HIGH_ELECTRICAL_RISK",
         "color": (0, 195, 255),  # Kehribar Sarısı
     },
     "radyasyon": {
-        "display": "TEHLIKE: RADYASYON BOLGESI!",
-        "risk_level": "KRITIK_RADYASYON_RISKI",
+        "display": "SIGN: RADIATION",
+        "risk_level": "CRITICAL_RADIATION_RISK",
         "color": (0, 0, 255),    # Kırmızı
     },
     "kimyasal_toksik": {
-        "display": "TEHLIKE: KIMYASAL / ZEHIR / ASIT",
-        "risk_level": "KRITIK_KIMYASAL_RISK",
+        "display": "SIGN: CHEMICAL / TOXIC",
+        "risk_level": "CRITICAL_CHEMICAL_RISK",
         "color": (180, 0, 255),  # Mor / Pembe
     },
     "biyolojik_tehlike": {
-        "display": "TEHLIKE: BIYOLOJIK RISK (BIOHAZARD)",
-        "risk_level": "KRITIK_BIYOLOJIK_RISK",
+        "display": "SIGN: BIOHAZARD",
+        "risk_level": "CRITICAL_BIOLOGICAL_RISK",
         "color": (0, 125, 255),  # Turuncu
     },
     "yanici_patlayici": {
-        "display": "TEHLIKE: YANICI / PATLAYICI MADDE",
-        "risk_level": "KRITIK_YANGIN_PATLAMA_RISKI",
+        "display": "SIGN: FLAMMABLE / EXPLOSIVE",
+        "risk_level": "CRITICAL_FIRE_EXPLOSION_RISK",
         "color": (20, 50, 235),  # Alev Kırmızısı
     },
     "genel_tehlike_uyari": {
-        "display": "UYARI: GENEL TEHLIKE BOLGESI (!)",
-        "risk_level": "ORTA_GENEL_TEHLIKE",
+        "display": "SIGN: GENERAL WARNING",
+        "risk_level": "MEDIUM_GENERAL_HAZARD",
         "color": (200, 140, 0),  # Mavi-Turkuaz
     },
 }
@@ -103,11 +103,11 @@ class HazardSignSARDetector:
         self.model_path = resolve_model_file(model_path)
         if not self.model_path.exists():
             raise FileNotFoundError(
-                f"Tehlike levhaları modeli bulunamadı: {self.model_path}."
+                f"Hazard sign model not found: {self.model_path}."
             )
         self.device = get_best_device()
-        print(f"[BİLGİ] Modül 3 (Kapsamlı Tehlike Levhaları) donanımı: {self.device.upper()}")
-        print(f"[BİLGİ] Model yükleniyor: {self.model_path}")
+        print(f"[vision] Hazard signs on {self.device.upper()}")
+        print(f"[vision] Loading model: {self.model_path}")
         self.model = YOLO(str(self.model_path))
 
     @staticmethod
@@ -187,10 +187,10 @@ class HazardSignSARDetector:
             frame = frame_bgr
         else:
             if not img_path.exists():
-                raise FileNotFoundError(f"Görüntü bulunamadı: {img_path}")
+                raise FileNotFoundError(f"Image not found: {img_path}")
             frame = cv2.imread(str(img_path))
             if frame is None:
-                raise ValueError(f"Görüntü okunamadı: {img_path}")
+                raise ValueError(f"Cannot read image: {img_path}")
 
         img_h, img_w = frame.shape[:2]
         annotated = frame.copy() if save_output else frame
@@ -239,8 +239,8 @@ class HazardSignSARDetector:
                 info = HAZARD_INFO.get(
                     cls_name,
                     {
-                        "display": f"TEHLIKE LEVHASI: {cls_name}",
-                        "risk_level": "ORTA_RISK",
+                        "display": f"SIGN: {cls_name}",
+                        "risk_level": "MEDIUM_RISK",
                         "color": (0, 215, 255),
                     },
                 )
@@ -338,6 +338,6 @@ if __name__ == "__main__":
 
     detector = HazardSignSARDetector()
     for target in sys.argv[1:]:
-        print(f"\n[KAPSAMLI TEHLİKE LEVHASI ANALİZİ] -> {target}")
+        print(f"\n[hazard signs] {target}")
         rep = detector.analyze_image(target)
         print(json.dumps(rep, ensure_ascii=False, indent=2))
