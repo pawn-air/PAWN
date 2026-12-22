@@ -1,4 +1,4 @@
-// Pilot input: keyboard (Mode 2) and the flight buttons.
+// Pilot input: keyboard (Mode 2), mouse/touch drag on the stick circles, and the flight buttons.
 // Sticks are streamed to the GCS at 20 Hz; the GCS clamps them to safety.stick_max, forwards them as
 // `rc` packets and zeroes them itself when the stream stops (dead-man), so a closed tab means hover.
 import { $, api, store, sel, selId, sendCmd, toast, wsSend, select, on, h } from './core.js';
@@ -74,19 +74,54 @@ function keyboardSticks() {
   return [ax('arrowright', 'arrowleft'), ax('arrowup', 'arrowdown'), ax('w', 's'), ax('d', 'a')];
 }
 
+// -------------------------------------------------------------- mouse / touch sticks
+// Drag a circle to deflect that stick; it springs back to centre on release (like the keys), so a
+// lost pointer never leaves the drone with a stuck deflection. Each stick follows its own pointer,
+// so on a touch screen both can be held at once. Values are -1..1 per axis (x right, y up).
+const DEADZONE = 0.05;
+const drag = { stickL: [0, 0], stickR: [0, 0] };
+for (const id of Object.keys(drag)) {
+  const el = $(`#${id}`);
+  let pid = null;
+  const release = () => { pid = null; drag[id] = [0, 0]; el.classList.remove('held'); };
+  const move = (e) => {
+    const r = el.getBoundingClientRect();
+    // the knob centre travels ±36 % of the circle (see knob()), so the knob stays under the pointer
+    const ax = (d, size) => { const n = Math.max(-1, Math.min(1, d / (0.36 * size))); return Math.abs(n) < DEADZONE ? 0 : n; };
+    drag[id] = [ax(e.clientX - (r.left + r.width / 2), r.width), ax((r.top + r.height / 2) - e.clientY, r.height)];
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (pid !== null || e.button !== 0) return;
+    e.preventDefault();
+    document.activeElement?.blur?.();
+    pid = e.pointerId; el.setPointerCapture(pid); el.classList.add('held'); move(e);
+  });
+  el.addEventListener('pointermove', (e) => { if (e.pointerId === pid) move(e); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, (e) => { if (e.pointerId === pid) release(); });
+  addEventListener('blur', release);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+}
+
+// keyboard + drag, per axis, clamped to the stick limit. Order = rc a b c d (roll pitch throttle yaw).
+function pilotSticks() {
+  const m = stickMax(), k = keyboardSticks();
+  const mouse = [drag.stickR[0], drag.stickR[1], drag.stickL[1], drag.stickL[0]];
+  return k.map((v, i) => Math.max(-m, Math.min(m, Math.round(v + mouse[i] * m))));
+}
+
 // -------------------------------------------------------------- stick display
-// knobs = your keyboard input right now; "rc sent" = what the GCS last sent to the drone
+// knobs = your keyboard + mouse input right now; "rc sent" = what the GCS last sent to the drone
 function knob(el, x, y) { const k = el.querySelector('.knob'); k.style.left = `${36 + x * 36}%`; k.style.top = `${36 - y * 36}%`; }
 function showInput(v) {
   const m = stickMax() || 1;
   knob($('#stickL'), v[3] / m, v[2] / m); knob($('#stickR'), v[0] / m, v[1] / m);
 }
 function renderRcInfo() {
-  const d = sel(), v = keyboardSticks();
+  const d = sel(), v = pilotSticks();
   const why = !armed() ? 'sticks not armed' : typing() ? 'keys go to the text field — press Esc'
     : d && !d.connected ? 'not connected' : d && d.motors_running === false ? 'motors off → no rc sent' : '';
   $('#rcInfo').replaceChildren(
-    h('span', {}, 'keys'), h('span', {}, v.join(' ')),
+    h('span', {}, 'input'), h('span', {}, v.join(' ')),
     h('span', {}, 'rc sent'), h('span', {}, (d?.rc || [0, 0, 0, 0]).join(' ')),
     h('span', {}, 'stick limit'), h('span', {}, `±${stickMax()}`),
     ...(why ? [h('span', {}, 'note'), h('span', { class: 'warn-t' }, why)] : []));
@@ -97,7 +132,7 @@ setInterval(renderRcInfo, 100);
 // -------------------------------------------------------------- 20 Hz loop
 setInterval(() => {
   const id = selId();
-  const v = armed() ? keyboardSticks() : [0, 0, 0, 0];
+  const v = armed() ? pilotSticks() : [0, 0, 0, 0];
   showInput(v);
   if (!id || !armed()) return;
   const nz = v.some(x => x !== 0);

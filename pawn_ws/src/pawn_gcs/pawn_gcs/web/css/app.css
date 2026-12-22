@@ -118,11 +118,12 @@ input[type=checkbox] { accent-color: #d4d8e0; }
 /* ---------- stick display ---------- */
 .sticks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px; }
 .stick { aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--line2); position: relative;
-  background: radial-gradient(circle, #14171c 0 56%, #0f1115 57%); }
+  background: radial-gradient(circle, #14171c 0 56%, #0f1115 57%); cursor: grab; touch-action: none; user-select: none; }
+.stick.held { cursor: grabbing; border-color: var(--accent, #38bdf8); }
 .stick::before, .stick::after { content: ""; position: absolute; background: #262a33; }
 .stick::before { left: 50%; top: 8%; bottom: 8%; width: 1px; }
 .stick::after { top: 50%; left: 8%; right: 8%; height: 1px; }
-.stick .knob { position: absolute; width: 28%; height: 28%; left: 36%; top: 36%; border-radius: 50%; z-index: 1;
+.stick .knob { pointer-events: none; position: absolute; width: 28%; height: 28%; left: 36%; top: 36%; border-radius: 50%; z-index: 1;
   background: radial-gradient(circle at 35% 35%, #dfe3ea, #6b7280); box-shadow: 0 2px 6px rgba(0, 0, 0, .55); }
 .stick span { position: absolute; bottom: -16px; width: 100%; text-align: center; font-size: 9px; color: var(--muted); letter-spacing: .08em; }
 
